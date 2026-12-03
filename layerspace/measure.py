@@ -270,5 +270,11 @@ def explained_energy(U, groups):
 
 def subspace_overlap(U, V):
     """Mean squared cosine of the principal angles between the column spans of U and V (same rows)."""
+    return subspace_cosines(U, V)[0]
+
+
+def subspace_cosines(U, V):
+    """(mean, smallest) squared cosine of the principal angles between the column spans of U and V."""
     qu, qv = np.linalg.qr(U)[0], np.linalg.qr(V)[0]
-    return float((np.linalg.svd(qu.T @ qv, compute_uv=False) ** 2).mean())
+    c2 = np.linalg.svd(qu.T @ qv, compute_uv=False) ** 2
+    return float(c2.mean()), float(c2.min())

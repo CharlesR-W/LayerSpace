@@ -1,0 +1,48 @@
+{
+ "probe": "c10",
+ "nets": [
+  "c10-s0",
+  "c10-s1",
+  "c10x-s0",
+  "c10x-s1",
+  "c100-s0",
+  "c100-s1",
+  "c100c-s0",
+  "c100c-s1",
+  "svhn-s0",
+  "svhn-s1",
+  "anim-s0",
+  "anim-s1",
+  "veh-s0",
+  "veh-s1",
+  "in32-s0",
+  "in32-s1",
+  "rand-s0",
+  "ae10-s0",
+  "ae10-s1",
+  "ae64-s0",
+  "ae64-s1",
+  "init-s0",
+  "init-s1"
+ ],
+ "variants": {
+  "primary": [
+   "ea50",
+   1
+  ]
+ },
+ "baselines": [
+  "cka",
+  "knnov"
+ ],
+ "fid": [
+  "procrustes"
+ ],
+ "fid_exact": true,
+ "rows_per_unit": 24,
+ "half": {
+  "seed": 0,
+  "side": 0
+ },
+ "bures_rule": "ea50"
+}

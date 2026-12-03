@@ -1,0 +1,7 @@
+{
+ "run_id": "c10-23-half2b-20261203-053916",
+ "call_id": "fc-01M8Y22YJ04KGP4NVNE55MCK1N",
+ "cfg": "cfg/c10-23-half2b.json",
+ "launched": "Thu Dec  3 05:39:16 2026",
+ "gpu": "A10G"
+}

@@ -23,3 +23,15 @@ commitments and not steered.
 Two choices the reviewer flagged as the owner's: what separation counts as "the same place" (the spec uses the
 networks' own adjacent site steps as the yardstick) and whether a jointly built meta-level map is acceptable as a
 secondary readout (the spec labels it secondary and roster-dependent).
+
+## 2026-12-03: Stage 2 protocol and the joint-readout deviation, two rounds, same reviewer
+
+- Round 1: 9 material, 2 minor. The mean nearest-site angle measures nearness, not order, so tau-b and the share
+  of target sites hit are reported for every pair; unequal site density biases both the nearest angle and its
+  yardstick (a density check was added); early/late and the pooled-rule comparison were not well defined
+  (ConvNeXt `pool` is also a duplicate under channel means); ViT-S/16 is a family of two; the Stage 1 link is per
+  network and head-free; the fragility flag is a 15-NN boundary-gap flag; the deviation overstated one run's
+  spectrum as a property of the method. All taken.
+- Round 2: 1 material (the endpoint must be looked up by name so a sensitivity analysis cannot silently replace
+  it), 4 minor. All taken with the reviewer's own fixes; not sent for a third read. The Stage 2 matrices were
+  already computing during both rounds; the reviewer confirmed its points change summaries, not matrices.

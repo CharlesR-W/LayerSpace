@@ -1,0 +1,7 @@
+{
+ "run_id": "svhn-18-20261203-053919",
+ "call_id": "fc-01M8Y231671W6J4R4QKY2ZWVKJ",
+ "cfg": "cfg/svhn-18.json",
+ "launched": "Thu Dec  3 05:39:19 2026",
+ "gpu": "A10G"
+}

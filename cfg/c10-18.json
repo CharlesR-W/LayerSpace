@@ -1,0 +1,36 @@
+{
+ "probe": "c10",
+ "nets": [
+  "c10-s0",
+  "c10-s1",
+  "c10x-s0",
+  "c100-s0",
+  "c100-s1",
+  "c100c-s0",
+  "c100c-s1",
+  "svhn-s0",
+  "svhn-s1",
+  "anim-s0",
+  "anim-s1",
+  "veh-s0",
+  "veh-s1",
+  "in32-s0",
+  "in32-s1",
+  "rand-s0",
+  "init-s0",
+  "init-s1"
+ ],
+ "variants": {
+  "primary": [
+   "ea100",
+   1
+  ]
+ },
+ "baselines": [
+  "cka",
+  "knnov"
+ ],
+ "fid": [],
+ "half": null,
+ "class_ref": true
+}

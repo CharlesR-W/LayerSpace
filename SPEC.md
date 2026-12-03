@@ -226,16 +226,114 @@ the farthest type (expected from DepthEmbedding's neighbour-overlap results, whi
     layer-by-layer angle matrices (relations between named layers; the layer vectors on different image sets are
     not comparable entry by entry).
 
-## Stage 2 (outline; frozen in a revision of this file when the data lands, and reviewed again)
+## Stage 2: pretrained networks at 224 px (frozen 2026-12-03 after the data landed; revision 2 after review)
 
-DepthEmbedding's pretrained set at 224 px (ResNet-18/50/101, ConvNeXt, ViT-S/B/L; supervised, DINO, SwAV, VICReg,
-MAE, DINOv2, DINOv3, CLIP; untrained floors) on probes `c10up` and `inval`, same pipeline, sites and primary site
-rule from its `pre_manifest.json`. Across architectures: quantity 2 in both directions with its angles, the target
-depth range covered, and a tie-aware Kendall tau-b of the nearest-site map (undefined for a constant map, and shown
-as such); special sites (pool, post-norm output, logits) handled by a rule frozen from the manifest. `c10up` has
-the image ids and order of `c10`, so the 32 px ResNet-20s and the pretrained networks can be put in one space; that
-comparison mixes architecture, resolution, preprocessing and training and is labelled so. Site-rule checks use the
-stored check-rule Grams (channel means; mean patch token; all tokens).
+Inputs: DepthEmbedding's 23 pretrained networks (its `pre_manifest.json`), embedded on two probes of 2,000 images:
+`inval` (a balanced 40-class subset of an ImageNet-1k validation mirror, 50 images per class: the common
+ImageNet-domain probe and the headline; it is the training domain of the ImageNet-1k networks only) and `c10up`
+(the CIFAR-10 probe of Stage 1 upsampled to 224 px, same image ids and order). Layers are the head-free sites of
+`gram.npy` (classifier logits and CLIP's projection are stored apart and not used). Site rule as stored: flattened
+activations for convnets, class token for ViTs. Site counts differ by network (10 to 39), 399 layers per probe.
+The comparisons are between published training pipelines, not isolated effects of their objectives.
+
+| Family (manifest `family`) | Networks |
+|---|---|
+| ResNet-50 (18 sites) | labels: `r50-sup-tv1`, `r50-sup-tv2`, `r50-sup-a1`; label-free: `r50-dino`, `r50-swav`, `r50-vicreg`; untrained: `r50-init` |
+| ViT-B/16 (13 sites) | labels: `vitb-sup-deit`, `vitb-sup-augreg`; label-free on ImageNet-1k: `vitb-dino`, `vitb-mae`; other data: `vitb-clip`, `vitb-dinov3`; untrained: `vitb-init` |
+| ViT-S/16 (13 sites) | `vits-sup-deit`, `vits-dino` |
+| One network each | `r18-sup-tv1`, `r101-sup-tv1`, `cnxt-t-sup`, `cnxt-b-sup`, `vits-dinov2` (patch 14), `vitb-dinov2` (patch 14), `vitl-dinov2` |
+
+There are no seed twins. ResNet-50 and ViT-B/16 are the only families with several label recipes (three pairs;
+one pair) and an untrained network; those are shown as references per family, and a family without one has none.
+An untrained network is a reference, not a bound. Attributes used to read results: family, architecture class
+(convnet or ViT), training signal (labels, label-free, image-text, none), training data.
+
+Readout sites: a ResNet's and a ConvNeXt's `pool` is the spatial mean of the last block; a ViT's and a ConvNeXt's
+`out` is taken after the final norm. They are kept as layers and marked on every map.
+
+Question: on these probes, do networks of different architecture, size and training pipeline pass near each other
+in this space, at which depths and in the same order, and how does that compare with networks of one family
+trained by different recipes?
+
+Everything is the Stage 1 construction, unchanged: walk `ea100`, layer vector sqrt(P / N), affinity, angle, the
+exact permutation reference, the exact within-class reference (on `inval`, 40 classes). Quantities:
+
+1. **Same-site closeness within a family** (ResNet-50, ViT-B/16, ViT-S/16: the places a common site index
+   exists): as Stage 1's quantity 1, per pair. Pair types, first match: untrained involved; both labels; labels vs
+   label-free on ImageNet-1k; both label-free on ImageNet-1k; other data involved.
+2. **Nearest-site map, every ordered pair of networks (A, B).** For each layer of A: the angle to its nearest layer
+   in B, that layer's index and fractional depth (index / (sites - 1)). Per ordered pair: the map; the mean nearest
+   angle; the mean of (nearest angle / A's adjacent step at that layer); tie-aware Kendall tau-b between query
+   index and matched index (undefined for a constant map, shown as such); the share of B's sites that are hit, and
+   the range of B's fractional depth hit. Nearness (the angle) and order (tau-b, share hit) are separate readings:
+   a network visiting the same places in reverse order would have small angles and tau-b of -1.
+3. **Network-level summaries (23 x 23).** (a) Symmetric mean nearest-site angle: the mean nearest angle from A to B
+   averaged with that from B to A. (b) The directed versions of the mean nearest angle, tau-b and share of sites
+   hit. (c) Early and late: the mean nearest angle for the queries in the first half of A's sites (index below
+   sites / 2) and for those in the second half, the target unrestricted, each averaged over the two directions;
+   labelled "early queries, any target depth" and "late queries, any target depth". (d) Endpoint angle: between
+   the two networks' endpoints, where a network's endpoint is the site the manifest names (`pool` for ResNets,
+   `out` for ViTs and ConvNeXts), always looked up by name and never by position in a filtered list; where a
+   sensitivity analysis removes or lacks it, the endpoint entry is marked unavailable. Matrices are ordered by
+   family and training signal.
+4. **Neighbour composition**: of a layer's 5 nearest layers outside its own network, the share from the same
+   family, from the same architecture class but another family, and from the other class, by fractional depth
+   (five bins), against each category's share of the candidates; and the number of distinct networks among the
+   five.
+5. **Site-density check.** Networks have 10 to 39 sites, which changes both how near a nearest site can be and the
+   adjacent-step yardstick. Quantities 2 to 4 (without the endpoint panel) are computed on all block outputs
+   (stem and readouts excluded) and again on 8 block outputs per network (block indices
+   round(linspace(0, blocks - 1, 8)); ResNet-18 has exactly 8 blocks), with adjacent steps recomputed on each
+   chain. The density contrast is all blocks against 8 blocks; all sites against all blocks shows the effect of
+   stems and readouts. Where they disagree, the all-sites result is described as a property of the stored site
+   lists.
+6. **Head-to-head**: quantities 1 to 3 under the baselines (arccos linear CKA; neighbour-overlap angle; exact
+   Procrustes angle on `inval` only), with Spearman correlation of the 399 x 399 angle matrices in the strata all
+   pairs / cross-network / cross-family, and of the 23 x 23 symmetric mean nearest-site matrices.
+7. **Site-rule check**: the primary recomputed on the pooled rule (channel means for convnets, mean patch token
+   for ViTs), the one rule defined for both classes. Under channel means `pool` duplicates the last block (ResNets
+   and ConvNeXts), so `pool` is removed from both the stored-rule and the pooled-rule matrices for this
+   comparison, leaving one common site list for the Spearman and the nearest-site summaries; the endpoint angle of
+   the rule check is computed separately from each rule's stored endpoint (`pool` or `out`, which for `pool` is the
+   same vector under both rules). Reported: Spearman in the same strata, quantity 3 under both rules,
+   and for the pair `vitb-sup-deit` and `vitb-mae` the map under the class-token rule beside the map under the
+   mean-patch rule (MAE's class token receives no direct loss in pretraining).
+8. **Probe check**: quantities 1 to 3 on `c10up`; Spearman between the two probes' angle matrices and symmetric
+   mean nearest-site matrices.
+9. **One space with Stage 1** (labelled as mixing architecture, resolution, preprocessing and training): each of
+   the 23 ResNet-20s on `c10` (sites stem to pool, the head site left out) against each pretrained network on
+   `c10up`, which shares its images: the directed mean nearest angles in both directions, per network, then
+   summarised by ResNet-20 recipe with both seeds' values shown. Example maps, fixed in advance: `c10-s0` to
+   `r50-sup-tv1`, `c10-s0` to `vitb-sup-deit`, `in32-s0` to `r50-sup-tv1`.
+
+**15-NN boundary-gap flag.** DepthEmbedding records, per site, the number of probe images whose 15th and 16th
+nearest neighbours are within 1e-9 in cosine (`ties15`, and `ties15_<rule>` for the pooled rule). A site with any
+such image is flagged and its affected share (count / 2,000) listed. The flag concerns the 15-neighbour baseline
+directly and may or may not matter for the `ea100` walk, so one filtered sensitivity is always shown: quantities 2
+and 3 with flagged sites removed from both queries and candidates; depth coordinates, early/late membership and
+each query's adjacent-step denominator stay as in the unfiltered analysis; nearest matches, shares of sites hit
+and candidate shares are recomputed over the surviving sites; an empty query half or candidate set is marked
+unavailable.
+
+Checks: Stage 1's correctness checks 1 and 2 on these inputs; per network and rule, `DONE` present and Gram shape
+(number of manifest sites, 2000, 2000); probe ids and hash identical across networks on a probe; site names in
+`meta.npz` equal to the manifest's. Expected, reported either way: within a family, label-recipe pairs are closer
+than any pair involving the untrained network.
+
+Figures: (1) the 399 x 399 affinity-excess matrix, networks in table order, block boundaries drawn; (2) the
+23 x 23 matrices of quantity 3: symmetric and directed mean nearest-site angle, directed tau-b, directed share of
+sites hit, early and late, endpoint; (3) depth-by-depth angle heat maps with both nearest paths overlaid, for these pairs,
+fixed in advance: `r50-sup-tv1` with `r50-dino`; `vitb-sup-deit` with `vitb-dino`; `vitb-sup-deit` with
+`vitb-mae`; `r50-sup-tv1` with `vitb-sup-deit`; `r50-sup-tv1` with `cnxt-t-sup`; `vitb-dino` with `vitb-dinov2`;
+`r18-sup-tv1` with `r101-sup-tv1`; `vits-dinov2` with `vitl-dinov2`; `r50-sup-tv1` with `r50-init`; (4) same-site
+closeness lines per family with that family's references; (5) neighbour composition by depth bin and distinct
+networks; (6) site-density check; (7) head-to-head table and Spearman matrix; (8) rule and probe checks, with the
+two MAE maps; (9) the Stage 1 link table and its three maps; (10) path picture by classical MDS with its retained
+share, as an aid only.
+
+Cost: walks for 399 layers x 2 probes x 2 rules, about 15 GPU-minutes; square-root, CKA and overlap matrices,
+minutes; exact Procrustes on `inval`, 79,401 pairs, on CPU containers. Projected total about $7, hard stop $12.
+Bures and kernel variants are not part of Stage 2; adding one needs a named comparison and a revised projection.
 
 ## Decisions made on the owner's behalf
 
@@ -269,3 +367,34 @@ stored check-rule Grams (channel means; mean patch token; all tokens).
   low-margin decisions above) to fit $12. Probe-sensitivity runs use the primary and the cheap baselines (CKA,
   neighbour overlap) only. Hard stop at $20 total including the pilot.
 - Nothing on `crw-depth-xp-results` is written.
+
+### Timing pilot (`pilot-20261203-051800`, 2026-12-03) and the projection for the full run
+
+Two networks, 24 layers, one A10G per unit, no failed units. 13 s per network for 48 walks plus 12 square roots of
+G; 3-5 s per square-root matrix; 45 s per rank-256 matrix. One exact fidelity took 5.0 s with a float64 SVD on the
+GPU and 0.22 s from the eigenvalues of M^T M in float64, equal to 1e-8 relative; the full run uses the latter. The
+rank-256 truncations keep only about half the trace (median retained share 0.51 for P^2, 0.65 for G) and differ
+from the exact angles by a median of 0.25 and 0.14 rad, so truncation is not a usable shortcut here and is kept
+only as a labelled comparison. Pilot spend about $0.9 (A10 at $0.000275 per second, modal.com/pricing).
+
+Projection: headline exact fidelities 2 x 37,950 pairs x 0.25 s = 5.3 GPU-hours, about $5.2; six half-probe runs
+(Procrustes only, 1,000 images) about $1; walks, matrices and the four probe-sensitivity runs about $1. Total about
+$7 to $8, under the $12 rule, so every fidelity in the full run is exact.
+
+## Deviations from the spec above (recorded as they happen)
+
+- **Joint readout statistics (2026-12-03).** Triggered by run `c10-18-20261203-053917` (18 networks, `c10`
+  probe), the first full run analysed. Numbering modes without the stationary one, its eigenvalues fall from 0.982
+  (mode 1) to 0.910 (mode 11) with no gap of 0.02 (the largest is 0.0199), so the block rule of quantity 6 puts
+  modes 1 to 22 in one block and does not resolve structure within it; other runs differ (on the `svhn` probe the
+  rule gives blocks 1-2, 3-4 and 5-9). Block boundaries are reported per run, and each block's site and recipe
+  energies are reported as specified. Added after seeing that spectrum, and labelled so on the page: post hoc
+  fixed-rank diagnostics, the span of the first k non-stationary modes for k = 1, 2, 3, 5, 8. These are not
+  resolved spectral blocks: a prefix that cuts a block can change by an exchange of modes k and k + 1. For each k
+  the page gives its site and recipe energies, the eigengap after mode k in both operators being compared, and
+  both the mean and the smallest squared cosine of the principal angles against the same-rank prefix under
+  leave-one-recipe-out, the uncentred version and the kNN-5 version. The whole-block leave-one-recipe-out overlap
+  of quantity 6 is reported where the block boundary exists in both rosters and recorded as unresolved otherwise.
+  A prefix comparison is also marked unresolved when either operator's gap after mode k is below 1e-8 (eigensolver
+  tolerance) or a restricted basis loses rank.
+  Per-mode numbers are descriptive only.

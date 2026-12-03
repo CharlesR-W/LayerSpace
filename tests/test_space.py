@@ -184,3 +184,11 @@ def test_perm_reference_by_enumeration():
     za = space.layer_vector(Qs[0]).double()
     vals = [float(za @ space.layer_vector(Qs[1][list(p)][:, list(p)]).double()) for p in itertools.permutations(range(n))]
     assert len(vals) == 720 and abs(np.mean(vals) - exact) < 1e-6
+
+
+def test_nuclear_eigh_matches_svd():
+    rng = np.random.default_rng(9)
+    Ps = [space.walk(torch.from_numpy(cos_gram(400, 12, rng)), 'ea40')[0] for _ in range(2)]
+    M = Ps[0] @ Ps[1]
+    a, b = float(space.nuclear(M)), float(space.nuclear_eigh(M))
+    assert abs(a - b) / a < 1e-7

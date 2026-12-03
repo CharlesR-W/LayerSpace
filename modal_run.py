@@ -33,7 +33,22 @@ vol = modal.Volume.from_name('crw-layerspace-results', create_if_missing=True)
 src = modal.Volume.from_name('crw-depth-xp-results').read_only()
 OUT, IN = '/out', '/in'
 VOLS = {OUT: vol, IN: src}
-S = 12
+
+
+def _src(cfg, net):
+    """(directory, gram file) of one network: cfg 'probes' and 'gram_files' may override per network."""
+    probe = cfg.get('probes', {}).get(net, cfg['probe'])
+    return Path(IN) / 'embed' / net / probe, cfg.get('gram_files', {}).get(net, 'gram.npy')
+
+
+def _sizes(root, nets):
+    """Number of sites per network and the offset of each network's first layer (from the walks stage)."""
+    stats = [json.loads((root / 'walks' / net / 'stats.json').read_text()) for net in nets]
+    sizes = [st.get('n_sites', len(st['layers'])) for st in stats]
+    offs = [0]
+    for k in sizes:
+        offs.append(offs[-1] + k)
+    return sizes, offs
 
 
 def _idx(cfg, n):
@@ -60,11 +75,13 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
     from layerspace import space
     assert torch.cuda.is_available()
     t0 = time.time()
-    d = Path(IN) / 'embed' / net / cfg['probe']
-    gram = np.load(d / 'gram.npy', mmap_mode='r')
+    d, gfile = _src(cfg, net)
+    assert (d / 'DONE').exists(), f'{d} has no DONE'
+    gram = np.load(d / gfile, mmap_mode='r')
     meta = np.load(d / 'meta.npz')
-    n = gram.shape[1]
+    S, n = gram.shape[0], gram.shape[1]
     assert gram.shape == (S, n, n), gram.shape
+    norms_all = meta[cfg.get('norm_keys', {}).get(net, 'norms')] if cfg.get('half') else None
     idx = _idx(cfg, n)
     labels = meta['labels'] if idx is None else meta['labels'][idx]
     classes = np.unique(labels)
@@ -75,21 +92,26 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     m = n if idx is None else len(idx)
     Ps = {r: np.zeros((S, m, m), np.float32) for r in rules}
-    sqrtG = np.zeros((S, m, m), np.float32) if 'procrustes' in cfg.get('fid', []) or 'procrustes_r' in cfg.get('baselines', []) else None
+    want_g = 'procrustes' in cfg.get('fid', []) or 'procrustes_r' in cfg.get('baselines', [])
+    sqrtG = np.zeros((S, m, m), np.float32) if want_g else None
     knn = np.zeros((S, m, 15), np.int16)
-    stats = dict(net=net, probe=cfg['probe'], n=m, labels=labels.tolist(), layers=[], timing={})
-    stored_knn = np.load(d / 'knn.npy') if idx is None else None
+    stats = dict(net=net, probe=d.name, gram_file=gfile, n=m, n_sites=S, labels=labels.tolist(), layers=[], timing={},
+                 sites=[str(x) for x in meta['sites']] if 'sites' in meta else None,
+                 ids=meta['ids'].tolist() if 'ids' in meta else None,
+                 probe_sha256=str(meta['probe_sha256']) if 'probe_sha256' in meta else None,
+                 fragile={k: meta[k].tolist() for k in ('ties15', 'gap15_p5', 'cnorm_median') if k in meta})
+    stored_knn = np.load(d / 'knn.npy') if idx is None and gfile == 'gram.npy' and (d / 'knn.npy').exists() else None
     tw = tg = 0.0
     for l in range(S):
         C = torch.from_numpy(np.ascontiguousarray(gram[l])).cuda().double()
         lay = dict(site=l, diag_err=float((C.diagonal() - 1).abs().max()), sym_err=float((C - C.T).abs().max()))
         if idx is not None:
-            C = space.half_gram(C, torch.from_numpy(meta['norms'][l]).cuda(), torch.from_numpy(idx).cuda())
+            C = space.half_gram(C, torch.from_numpy(norms_all[l]).cuda(), torch.from_numpy(idx).cuda())
         nn = space.knn_sets(C)
         knn[l] = nn.cpu().numpy()
         if stored_knn is not None:                                    # check 5: directed neighbour sets
             a = np.sort(knn[l], 1)
-            b = np.sort(stored_knn[l].astype(np.int16), 1)
+            b = np.sort(stored_knn[l][:, :15].astype(np.int16), 1)
             lay['knn_rows_differing'] = int((a != b).any(1).sum())
         t1 = time.time()
         for r, powers in rules.items():
@@ -130,7 +152,7 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
     stats['timing'] = dict(walks_s=tw, sqrtG_s=tg, total_s=time.time() - t0, n_walks=S * len(rules))
     (out / 'stats.json').write_text(json.dumps(stats))
     vol.commit()
-    return dict(net=net, **stats['timing'])
+    return dict(net=net, n_sites=S, **stats['timing'])
 
 
 def _layer_grams(cfg, net, device):
@@ -138,11 +160,11 @@ def _layer_grams(cfg, net, device):
     import numpy as np
     import torch
     from layerspace import space
-    d = Path(IN) / 'embed' / net / cfg['probe']
-    gram = np.load(d / 'gram.npy', mmap_mode='r')
+    d, gfile = _src(cfg, net)
+    gram = np.load(d / gfile, mmap_mode='r')
     idx = _idx(cfg, gram.shape[1])
-    norms = np.load(d / 'meta.npz')['norms'] if idx is not None else None
-    for l in range(S):
+    norms = np.load(d / 'meta.npz')[cfg.get('norm_keys', {}).get(net, 'norms')] if idx is not None else None
+    for l in range(gram.shape[0]):
         C = torch.from_numpy(np.ascontiguousarray(gram[l])).to(device).double()
         if idx is not None:
             C = space.half_gram(C, torch.from_numpy(norms[l]).to(device), torch.from_numpy(idx).to(device))
@@ -160,7 +182,8 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
     vol.reload()
     nets = cfg['nets']
     root = Path(OUT) / run_id
-    L = len(nets) * S
+    sizes, offs = _sizes(root, nets)
+    L = offs[-1]
     n = json.loads((root / 'walks' / nets[0] / 'stats.json').read_text())['n']
     res = {}
     if name in ('bures_r', 'procrustes_r'):
@@ -169,9 +192,9 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
         norm, share = np.zeros(L), np.zeros(L)
         for a, net in enumerate(nets):
             X = np.load(root / 'walks' / net / ('P_%s.npy' % cfg.get('bures_rule', 'ea100') if name == 'bures_r' else 'sqrtG.npy'))
-            for l in range(S):
+            for l in range(sizes[a]):
                 f, nm, sh = space.truncated_factor(torch.from_numpy(X[l]).cuda().double(), r)
-                F[a * S + l], norm[a * S + l], share[a * S + l] = f.float().cpu(), nm, sh
+                F[offs[a] + l], norm[offs[a] + l], share[offs[a] + l] = f.float().cpu(), nm, sh
         Fg = F.cuda()
         fid = np.eye(L)
         for i in range(L):
@@ -189,7 +212,7 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
         elif name == 'knnov':
             def rows(net):
                 K = np.load(root / 'walks' / net / 'knn.npy').astype(np.int64)
-                for l in range(S):
+                for l in range(len(K)):
                     ind = torch.zeros((n, n), dtype=torch.float32, device='cuda')
                     ind[torch.arange(n, device='cuda')[:, None], torch.from_numpy(K[l]).cuda()] = 1
                     yield (ind / (15 * n) ** 0.5).flatten()
@@ -198,7 +221,7 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
 
             def rows(net):
                 Pn = np.load(root / 'walks' / net / f'P_{rule}.npy')
-                for l in range(S):
+                for l in range(len(Pn)):
                     Q = torch.from_numpy(Pn[l]).cuda().double()
                     have = 1
                     while have < int(power):
@@ -207,24 +230,23 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
         bank = torch.zeros((L, n * n), dtype=torch.float32, device='cuda' if L * n * n * 4 < 17e9 else 'cpu')
         for a, net in enumerate(nets):
             for l, z in enumerate(rows(net)):
-                bank[a * S + l] = z.to(bank.device)
+                bank[offs[a] + l] = z.to(bank.device)
         res = dict(value=space.gram_affinity(bank, 'cuda').numpy())
         del bank
     out = root / 'space'
     out.mkdir(parents=True, exist_ok=True)
-    np.savez(out / f'{name}.npz', nets=np.array(nets), **res)
+    np.savez(out / f'{name}.npz', nets=np.array(nets), sizes=np.array(sizes), **res)
     vol.commit()
     return dict(name=name, seconds=time.time() - t0, L=L)
 
 
-@app.function(image=IMAGE, gpu=GPU, cpu=4, memory=49152, timeout=6 * 3600, volumes=VOLS, max_containers=24,
-              retries=modal.Retries(max_retries=2, initial_delay=5.0, backoff_coefficient=1.0))
-def fid_unit(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
+def _fid(run_id, kind, lo, hi, cfg):
     """Exact root fidelities of layers lo..hi-1 against every later layer.  kind: 'bures' (X = P) or 'procrustes'
-    (X = sqrt(G)); fidelity = ||X_i X_j||_* / (||X_i||_F ||X_j||_F)."""
+    (X = sqrt(G)); fidelity = ||X_i X_j||_* / (||X_i||_F ||X_j||_F).  Runs on the GPU if there is one."""
     import numpy as np
     import torch
-    assert torch.cuda.is_available()
+    from layerspace import space
+    dev = 'cuda' if torch.cuda.is_available() else 'cpu'
     t0 = time.time()
     vol.reload()
     nets = cfg['nets']
@@ -234,12 +256,14 @@ def fid_unit(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
     if part.exists():
         return dict(kind=kind, lo=lo, hi=hi, seconds=0.0, cached=True)
     fname = 'P_%s.npy' % cfg.get('bures_rule', 'ea100') if kind == 'bures' else 'sqrtG.npy'
-    L = len(nets) * S
-    first_net = lo // S
-    X = {a: np.load(root / 'walks' / nets[a] / fname, mmap_mode='r') for a in range(first_net, len(nets))}
+    sizes, offs = _sizes(root, nets)
+    L = offs[-1]
+    first_net = max(a for a in range(len(nets)) if offs[a] <= lo)
+    X = torch.cat([torch.from_numpy(np.load(root / 'walks' / nets[a] / fname)).to(dev)
+                   for a in range(first_net, len(nets))])          # float32 on the device, layers offs[first_net] ..
 
     def layer(i):
-        return torch.from_numpy(np.ascontiguousarray(X[i // S][i % S])).cuda().double()
+        return X[i - offs[first_net]].double()
 
     val = np.full((hi - lo, L), np.nan)
     timing = {}
@@ -248,12 +272,10 @@ def fid_unit(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
         Xi = layer(i)
         ni = Xi.norm()
         for j in range(i + 1, L):
+            Xj = layer(j)
             if j not in cache:
-                if len(cache) > 40:
-                    cache.pop(next(iter(cache)))
-                Xj = layer(j)
-                cache[j] = (Xj, Xj.norm())
-            Xj, nj = cache[j]
+                cache[j] = Xj.norm()
+            nj = cache[j]
             M = Xi @ Xj
             if cfg.get('time_probe') and not timing:
                 for meth, fn in (('svd_gpu', lambda: torch.linalg.svdvals(M).sum()),
@@ -262,11 +284,11 @@ def fid_unit(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
                                  ('svd_cpu', lambda: torch.linalg.svdvals(M.cpu()).sum())):
                     t1 = time.time()
                     v = float(fn())
-                    torch.cuda.synchronize()
                     timing[meth] = dict(seconds=time.time() - t1, value=v)
-            meth = cfg.get('fid_method', 'svd_gpu')
-            if meth == 'eigh_gpu':
-                nuc = torch.linalg.eigvalsh(M.T @ M).clamp_min(0).sqrt().sum()
+            # nuclear norm from the eigenvalues of M^T M in float64: 20x faster than svdvals on the GPU and equal
+            # to it to 1e-8 relative on the pilot (cfg fid_method 'svd_gpu' keeps the slow path)
+            if cfg.get('fid_method', 'eigh_gpu') == 'eigh_gpu':
+                nuc = space.nuclear_eigh(M)
             else:
                 nuc = torch.linalg.svdvals(M).sum()
             val[i - lo, j] = float(nuc / (ni * nj))
@@ -274,14 +296,25 @@ def fid_unit(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
     np.savez(part, lo=lo, hi=hi, value=val)
     vol.commit()
     n_pairs = int(np.isfinite(val).sum())
-    return dict(kind=kind, lo=lo, hi=hi, seconds=time.time() - t0, pairs=n_pairs, timing=timing)
+    return dict(kind=kind, lo=lo, hi=hi, seconds=time.time() - t0, pairs=n_pairs, timing=timing, device=dev)
+
+
+@app.function(image=IMAGE, gpu=GPU, cpu=4, memory=49152, timeout=6 * 3600, volumes=VOLS, max_containers=24,
+              retries=modal.Retries(max_retries=2, initial_delay=5.0, backoff_coefficient=1.0))
+def fid_unit(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
+    return _fid(run_id, kind, lo, hi, cfg)
+
+
+@app.function(image=IMAGE, cpu=8, memory=32768, timeout=6 * 3600, volumes=VOLS, max_containers=64,
+              retries=modal.Retries(max_retries=2, initial_delay=5.0, backoff_coefficient=1.0))
+def fid_unit_cpu(run_id: str, kind: str, lo: int, hi: int, cfg: dict) -> dict:
+    return _fid(run_id, kind, lo, hi, cfg)
 
 
 @app.function(image=IMAGE, timeout=24 * 3600, volumes=VOLS)
 def coordinator(run_id: str, cfg: dict) -> dict:
     t0 = time.time()
     nets = cfg['nets']
-    L = len(nets) * S
     man = dict(run_id=run_id, cfg=cfg, stages={}, failed=[])
 
     def stage(name, fn, args):
@@ -295,11 +328,12 @@ def coordinator(run_id: str, cfg: dict) -> dict:
 
     ok = stage('walks', walks, [(run_id, net, cfg) for net in nets])
     if ok:
+        L = sum(u['n_sites'] for u in man['stages']['walks']['units'])
         names = list(cfg['variants']) + list(cfg.get('baselines', []))
         stage('space', space_unit, [(run_id, nm, cfg) for nm in names])
         if cfg.get('fid') and cfg.get('fid_exact', True):
             step = int(cfg.get('rows_per_unit', 12))
-            stage('fid', fid_unit, [(run_id, kind, lo, min(lo + step, L), cfg)
+            stage('fid', fid_unit_cpu if cfg.get('fid_device') == 'cpu' else fid_unit, [(run_id, kind, lo, min(lo + step, L), cfg)
                                     for kind in cfg['fid'] for lo in range(0, L - 1, step)])
     man['wall_s'] = time.time() - t0
     p = Path(OUT) / run_id / 'MANIFEST.json'

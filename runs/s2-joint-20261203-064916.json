@@ -1,0 +1,7 @@
+{
+ "run_id": "s2-joint-20261203-064916",
+ "call_id": "fc-01M8Y634PRNWZ90RZ9YSTE9RWG",
+ "cfg": "cfg/s2-joint.json",
+ "launched": "Thu Dec  3 06:49:17 2026",
+ "gpu": "A10G"
+}

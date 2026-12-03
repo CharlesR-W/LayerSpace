@@ -86,56 +86,69 @@ def walk_report(root, nets, rules):
     return out
 
 
+KS = (1, 2, 3, 5, 8)                                             # cumulative subspaces: non-constant modes 1..k
+
+
 def joint(aff, nets, centred=True, rule='ea10'):
+    """Quantity 6.  Returns (report, U, kept, w): U has orthonormal columns, column k-1 is non-constant mode k."""
+    from scipy.stats import spearmanr
     L = len(nets) * S
     site = np.tile(np.arange(S), len(nets))
-    rec = np.repeat(np.array([measure.recipe(x) for x in nets]), S)
+    rec = np.unique(np.repeat(np.array([measure.recipe(x) for x in nets]), S), return_inverse=True)[1]
     if centred:
         cos, kept = measure.centred_cosine(aff)
     else:
         cos, kept = np.clip(aff, -1, 1), np.arange(L)
-    jm = measure.joint_modes(cos, rule, n_modes=min(14, len(kept) - 2))
+    jm = measure.joint_modes(cos, rule, n_modes=24)
     w = np.array(jm['eigenvalues'])
-    blocks = [b for b in measure.mode_blocks(w) if b[-1] < len(w) - 1 or len(b) == 1]
-    U = jm['modes'] / np.sqrt(len(kept))                         # orthonormal columns; column k-1 is mode k
-    rep = []
-    for b in blocks:
+    U = jm['modes'] / np.sqrt(len(kept))
+    blocks = []
+    for b in measure.mode_blocks(w):                             # SPEC.md's rule: gaps below 0.02 join modes
         Ub = U[:, [k - 1 for k in b]]
-        item = dict(modes=[k + 1 for k in b], eigenvalues=w[b].tolist(),
-                    site_energy=measure.explained_energy(Ub, site[kept]),
-                    recipe_energy=measure.explained_energy(Ub, np.unique(rec[kept], return_inverse=True)[1]))
+        item = dict(modes=[int(b[0]), int(b[-1])], open_ended=bool(b[-1] >= len(w) - 1),
+                    site_energy=measure.explained_energy(Ub, site[kept]), recipe_energy=measure.explained_energy(Ub, rec[kept]))
         if len(b) == 1:
-            from scipy.stats import spearmanr
             item['abs_spearman_site'] = float(abs(spearmanr(Ub[:, 0], site[kept]).statistic))
-        rep.append(item)
-    return dict(eigenvalues=w.tolist(), blocks=rep, coords=jm['coords'][:, :3].tolist(), kept=kept.tolist(),
-                modes=jm['modes'][:, :6].tolist(), dropped=sorted(set(range(L)) - set(kept.tolist()))), U, kept, blocks
+        blocks.append(item)
+    cum = [dict(k=k, gap_after=float(w[k] - w[k + 1]), site_energy=measure.explained_energy(U[:, :k], site[kept]),
+                recipe_energy=measure.explained_energy(U[:, :k], rec[kept])) for k in KS]
+    per_mode = [dict(mode=k, eigenvalue=float(w[k]), abs_spearman_site=float(abs(spearmanr(U[:, k - 1], site[kept]).statistic)),
+                     site_eta2=measure.eta2(U[:, k - 1], site[kept]), recipe_eta2=measure.eta2(U[:, k - 1], rec[kept]))
+                for k in range(1, 9)]
+    rep = dict(eigenvalues=w.tolist(), blocks=blocks, cumulative=cum, per_mode=per_mode, kept=kept.tolist(),
+               coords=jm['coords'][:, :3].tolist(), modes=jm['modes'][:, :8].tolist(),
+               dropped=sorted(set(range(L)) - set(kept.tolist())))
+    return rep, U, kept, w
 
 
-def loro(aff, nets, U_full, kept_full, blocks):
-    """Leave-one-recipe-out: cumulative subspace overlap through each block, per removed recipe."""
+def loro(aff, nets, U_full, kept_full, w_full):
+    """Leave-one-recipe-out: overlap of the cumulative subspaces (modes 1..k) with the full roster's, on the common
+    layers, with the reduced roster's eigengap after mode k.  None if a restricted basis loses rank."""
     out = {}
-    recs = sorted({measure.recipe(x) for x in nets})
-    for r in recs:
+    for r in sorted({measure.recipe(x) for x in nets}):
         keep_nets = [x for x in nets if measure.recipe(x) != r]
         idx = np.array([i * S + l for i, x in enumerate(nets) if measure.recipe(x) != r for l in range(S)])
-        _, U_red, kept_red, blocks_red = joint(aff[np.ix_(idx, idx)], keep_nets)
+        _, U_red, kept_red, w_red = joint(aff[np.ix_(idx, idx)], keep_nets)
         common = np.intersect1d(kept_full, idx[kept_red])
-        rows_full = np.searchsorted(kept_full, common)
-        rows_red = np.searchsorted(idx[kept_red], common)
-        ends_red = {b[-1] for b in blocks_red}
+        rows_full, rows_red = np.searchsorted(kept_full, common), np.searchsorted(idx[kept_red], common)
         res = []
-        for b in blocks:
-            k = b[-1]                                             # modes 1..k (non-constant), columns 0..k-1
-            if k not in ends_red or k > U_red.shape[1]:
-                res.append(None)                                  # unresolved: the cutoff splits a reduced-roster block
-                continue
+        for k in KS:
             A, Bm = U_full[rows_full][:, :k], U_red[rows_red][:, :k]
-            if min(np.linalg.matrix_rank(A), np.linalg.matrix_rank(Bm)) < k:
-                res.append(None)
-                continue
-            res.append(measure.subspace_overlap(A, Bm))
-        out[r] = res
+            ok = min(np.linalg.matrix_rank(A), np.linalg.matrix_rank(Bm)) == k
+            mean, worst = measure.subspace_cosines(A, Bm) if ok else (None, None)
+            res.append(dict(k=k, overlap=mean, worst=worst, gap_after=float(w_red[k] - w_red[k + 1]),
+                            gap_after_full=float(w_full[k] - w_full[k + 1])))
+        # the spec's whole-block overlap: cumulative through each full-roster block that also ends a reduced block
+        ends_red = {b[-1] for b in measure.mode_blocks(w_red) if b[-1] < len(w_red) - 1}
+        blocks = []
+        for b in measure.mode_blocks(w_full):
+            k = b[-1]
+            if k >= len(w_full) - 1 or k not in ends_red or k > U_red.shape[1]:
+                blocks.append(dict(through=int(k), overlap=None))               # unresolved
+            else:
+                mean, worst = measure.subspace_cosines(U_full[rows_full][:, :k], U_red[rows_red][:, :k])
+                blocks.append(dict(through=int(k), overlap=mean, worst=worst))
+        out[r] = dict(prefixes=res, blocks=blocks)
     return out
 
 
@@ -143,9 +156,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
     ap.add_argument('--out')
+    ap.add_argument('--cfg', help='config file, used when the run has no MANIFEST.json')
     a = ap.parse_args()
     root = Path(a.run)
-    man = json.loads((root / 'MANIFEST.json').read_text())
+    if (root / 'MANIFEST.json').exists():
+        man = json.loads((root / 'MANIFEST.json').read_text())
+    else:
+        man = dict(run_id=root.name, cfg=json.loads(Path(a.cfg).read_text()), failed=[], stages={})
     cfg = man['cfg']
     nets = cfg['nets']
     n, L = len(nets), len(nets) * S
@@ -211,12 +228,17 @@ def main():
                 M[i, j] = M[j, i] = measure.spearman_strata(theta[names[i]], theta[names[j]], n, S)[stratum]
         res['spearman']['strata'][stratum] = M.tolist()
     if n >= 6:
-        jr, U, kept, blocks = joint(aff['primary'], nets)
-        jr['leave_one_recipe_out'] = loro(aff['primary'], nets, U, kept, blocks)
-        jr['uncentred'] = joint(aff['primary'], nets, centred=False)[0]
-        jr['knn5'] = joint(aff['primary'], nets, rule='knn5')[0]
-        for k in ('uncentred', 'knn5'):
-            jr[k] = dict(eigenvalues=jr[k]['eigenvalues'], blocks=jr[k]['blocks'])
+        jr, U, kept, w_main = joint(aff['primary'], nets)
+        jr['leave_one_recipe_out'] = loro(aff['primary'], nets, U, kept, w_main)
+        for k, kw in (('uncentred', dict(centred=False)), ('knn5', dict(rule='knn5'))):
+            alt, U2, kept2, w2 = joint(aff['primary'], nets, **kw)
+            common = np.intersect1d(kept, kept2)
+            ra, rb = np.searchsorted(kept, common), np.searchsorted(kept2, common)
+            ov = []
+            for q in KS:
+                mean, worst = measure.subspace_cosines(U[ra][:, :q], U2[rb][:, :q])
+                ov.append(dict(k=q, overlap=mean, worst=worst, gap_after=float(w2[q] - w2[q + 1]), gap_after_main=float(w_main[q] - w_main[q + 1])))
+            jr[k] = dict(eigenvalues=alt['eigenvalues'][:10], cumulative=alt['cumulative'], blocks=alt['blocks'], overlap_with_main=ov)
         res['joint'] = jr
     res['timing'] = {k: dict(wall_s=v['wall_s'], unit_seconds=v['unit_seconds'], n_units=len(v['units']))
                      for k, v in man['stages'].items()}

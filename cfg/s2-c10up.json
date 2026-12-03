@@ -1,0 +1,40 @@
+{
+ "probe": "c10up",
+ "nets": [
+  "r18-sup-tv1",
+  "r50-sup-tv1",
+  "r50-sup-tv2",
+  "r50-sup-a1",
+  "r50-dino",
+  "r50-swav",
+  "r50-vicreg",
+  "r50-init",
+  "r101-sup-tv1",
+  "cnxt-t-sup",
+  "cnxt-b-sup",
+  "vits-sup-deit",
+  "vits-dino",
+  "vits-dinov2",
+  "vitb-sup-deit",
+  "vitb-sup-augreg",
+  "vitb-dino",
+  "vitb-mae",
+  "vitb-clip",
+  "vitb-dinov3",
+  "vitb-dinov2",
+  "vitb-init",
+  "vitl-dinov2"
+ ],
+ "variants": {
+  "primary": [
+   "ea100",
+   1
+  ]
+ },
+ "baselines": [
+  "cka",
+  "knnov"
+ ],
+ "fid": [],
+ "half": null
+}

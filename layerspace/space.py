@@ -164,6 +164,11 @@ def nuclear(M):
     return torch.linalg.svdvals(M).sum()
 
 
+def nuclear_eigh(M):
+    """Nuclear norm from the eigenvalues of M^T M (float64).  Much faster than svdvals on a GPU."""
+    return torch.linalg.eigvalsh(M.T @ M).clamp_min(0).sqrt().sum()
+
+
 def psd_sqrt(G):
     """Symmetric square root of a PSD matrix stored with float32 noise: negative eigenvalues are clipped to zero,
     every positive one is kept.  Returns (sqrt, trace of the clipped matrix, clipped negative mass / trace)."""

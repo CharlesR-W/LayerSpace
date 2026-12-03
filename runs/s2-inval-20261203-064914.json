@@ -1,0 +1,7 @@
+{
+ "run_id": "s2-inval-20261203-064914",
+ "call_id": "fc-01M8Y6321VP5CR5TQ7J07V40RH",
+ "cfg": "cfg/s2-inval.json",
+ "launched": "Thu Dec  3 06:49:14 2026",
+ "gpu": "A10G"
+}
