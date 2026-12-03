@@ -21,7 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 DOCS, RES = ROOT / 'docs', ROOT / 'results'
 PAGES = [('overview', 'index.html'), ('method', 'method.html'), ('experiments', 'experiments/index.html'),
-         ('stage1', 'experiments/stage1.html'), ('stage2', 'experiments/stage2.html')]
+         ('stage1', 'experiments/stage1.html'), ('stage2', 'experiments/stage2.html'), ('embedding', 'experiments/embedding.html')]
 SESSION = 'ls-check'
 
 SETTLE = r'''async page => {
@@ -47,6 +47,29 @@ SETTLE = r'''async page => {
     const wide = document.documentElement.scrollWidth > window.innerWidth + 1;
     return JSON.stringify({figs, blank, errs, tex, wide, w: window.innerWidth});
   }, figs);
+}'''
+
+
+EXERCISE = r'''async page => {
+  // the layer map: every roster x layout x view x colour draws without error, and a selected layer lists its 10 true nearest layers
+  const out = await page.evaluate(async () => {
+    const fig = document.querySelector('#fig-embed'), el = fig.querySelector('.plot'), st = figState(fig), bad = [];
+    const D = DATA.embed;
+    for (const R of D.rosters) for (const layout of ['mds', 'umap', 'pca', 'dmap']) for (const dims of ['3', '2']) {
+      Object.assign(st, {roster: R.key, layout, dims, colour: ['arch', 'signal', 'family', 'depth', 'trust'][(R.n + layout.length + +dims) % 5]});
+      if (layout === 'pca') Object.assign(st, {pcx: '2', pcy: '4', pcz: '7'});
+      syncControls(fig); draw(fig);
+      if (/draw error/.test(el.textContent)) bad.push(R.key + ' ' + layout + dims);
+    }
+    Object.assign(st, {roster: 's2-inval', layout: 'mds', dims: '3', colour: 'trust'}); syncControls(fig); draw(fig);
+    el.emit('plotly_click', {points: [{data: {customdata: [7]}, pointNumber: 0}]});
+    await new Promise(r => setTimeout(r, 1500));
+    const rows = fig.querySelectorAll('.embsel tbody tr').length;
+    const per = (() => { const R = D.rosters[1]; const X = R.pca.coords.map(p => [p[0], p[1]]); let s = 0;
+      X.forEach((_, i) => { const t = new Set(R.nb[i]); s += embKnn(X, i, 10).near.filter(j => t.has(j)).length / 10; }); return s / X.length; })();
+    return {bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1]};
+  });
+  return JSON.stringify(out);
 }'''
 
 
@@ -76,7 +99,7 @@ def browser_checks(out_dir, port):
     failures, shots = [], []
     try:
         cli('open', base + 'index.html', '--browser=chrome')
-        for width, height, pages, suffix in ((1440, 900, PAGES, ''), (390, 844, PAGES[:1] + PAGES[3:5], '-phone')):
+        for width, height, pages, suffix in ((1440, 900, PAGES, ''), (390, 844, PAGES[:1] + PAGES[3:], '-phone')):
             cli('resize', str(width), str(height))
             for name, path in pages:
                 cli('console', '--clear', check=False)
@@ -95,6 +118,14 @@ def browser_checks(out_dir, port):
                     failures.append((name + suffix, st, errors[:5]))
                 if st['wide'] and suffix:
                     failures.append((name + suffix, 'horizontal scroll at phone width', []))
+                if name == 'embedding' and not suffix:
+                    ex = result_of(cli('run-code', EXERCISE))
+                    cons = cli('console', 'error', check=False)
+                    m = re.search(r'Errors: (\d+)', cons)
+                    print(f'embedding      exercised 32 views: draw errors {ex["bad"]}  neighbour rows {ex["rows"]}  '
+                          f'PCA 1-2 neighbours kept, in browser {ex["per"]:.3f} vs stored {ex["stored"]:.3f}  console errors {m.group(1) if m else "?"}')
+                    if ex['bad'] or ex['rows'] != 10 or abs(ex['per'] - ex['stored']) > 0.01 or (m and int(m.group(1))):
+                        failures.append(('embedding interactions', ex, []))
         for name, path in (('overview-dark', 'index.html'), ('stage1-dark', 'experiments/stage1.html')):
             cli('resize', '1440', '900')
             cli('set-color-scheme', 'dark')
@@ -132,6 +163,9 @@ def number_checks():
     init_rows = [nets.index('r50-init'), nets.index('vitb-init')]
     init_min = min(np.nanmin(np.delete(P[k], k)) for k in init_rows)
     spend = re.search(r'gives \$(\d+\.\d\d)', (ROOT / 'SPEC.md').read_text()).group(1)
+    E = json.loads((RES / 'embed.json').read_text())
+    em = next(R for R in E['rosters'] if R['key'] == 's2-inval')
+    em_arch = em['readings']['same_arch']['observed']
     checks = [
         ('index.html', f"{100 * tw['depth_exact']:.0f}%", 'Stage 1 twin depth identification'),
         ('experiments/stage1.html', f"{100 * s1['variants']['primary']['recipe_id']['rate']:.0f}%", 'Stage 1 recipe identification'),
@@ -144,6 +178,9 @@ def number_checks():
         ('experiments/stage2.html', f"{ch['probe_check']['path_spearman']:.2f}", 'Stage 2 probe Spearman (23 x 23)'),
         ('index.html', f'{init_min:.2f}', 'Stage 2 nearest distance of an untrained network'),
         ('experiments/stage1.html', spend, 'Modal spend from SPEC.md'),
+        ('experiments/embedding.html', f"{em['layouts']['mds3']['spearman']:.2f}", 'Layer map: stress MDS 3-D Spearman (Stage 2 ImageNet)'),
+        ('experiments/embedding.html', f"{100 * em['layouts']['umap3']['nn_overlap']:.0f}%", 'Layer map: UMAP 3-D neighbours kept'),
+        ('experiments/embedding.html', f"{100 * em_arch:.0f}%", 'Layer map: same-architecture share among nearest other-network layers'),
     ]
     numbers = json.loads((ROOT / 'site' / 'numbers.json').read_text())
     fails = []

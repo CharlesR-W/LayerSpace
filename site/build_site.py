@@ -3,7 +3,7 @@
     uv run python site/build_site.py
 
 Reads results/*.json, SPEC.md (spend line) and data/pre_manifest.json; writes docs/index.html, docs/method.html,
-docs/experiments/{index,stage1,stage2}.html and docs/assets/{site.css,figs.js}. Every number quoted in prose is
+docs/experiments/{index,stage1,stage2,embedding}.html and docs/assets/{site.css,figs.js}. Every number quoted in prose is
 formatted here from the result files (see NUM); site/numbers.json records them for site/verify_site.py.
 Figures draw in the browser with Plotly from the numbers embedded in each page.
 """
@@ -693,7 +693,8 @@ baselines, neighbour overlap ({N['s1.sp.ov']}) and CKA ({N['s1.sp.cka']}) rank l
 {N['s1.mds2']} of the squared distance (three dimensions keep {N['s1.mds3']}). Right: the first two diffusion coordinates of the joint readout
 (figure 8). Both are aids only: <b>with two thirds of the squared distance missing, nearness on the page does not imply nearness in the space,
 and every statement on this page is made from full-space angles.</b> What the pictures do show matches figure 2: classifiers start together at the
-stem and fan out with depth, autoencoders and untrained networks take their own routes. Pick a recipe to highlight its two seeds.''', path,
+stem and fan out with depth, autoencoders and untrained networks take their own routes. Pick a recipe to highlight its two seeds. The
+<a href="embedding.html">layer map</a> draws the same layers in 3-D with four layouts, each scored against the full-space angles.''', path,
               ctls=[dict(name='highlight', label='Highlight', kind='select', options=[('none', 'no highlight')] + [(x, x) for x in dict.fromkeys(RECIPES)])])
 
     blk_table = table(['Modes (non-constant)', 'Gap after', 'Site energy', 'Recipe energy', 'Leave one recipe out: smallest mean / smallest min cos²',
@@ -1177,7 +1178,8 @@ classifiers are nearer to the pretrained convnets ({N['s2.l.conv.lo']} to {N['s2
     pg.figure('s2-path', 'Path picture: all 399 layers by classical MDS, one polyline per network · an aid only · inval probe',
               f'''Classical MDS of the chord distances between all 399 layers; the two axes keep {N['s2.mds2']} of the squared distance (three keep
 {N['s2.mds3']}). <b>Most of the geometry is off the page, so this picture is an aid; every reading above is made from full-space angles.</b>
-Colour is the training signal; the open circle marks each network's first site. Pick a network to highlight it.''', path,
+Colour is the training signal; the open circle marks each network's first site. Pick a network to highlight it. The
+<a href="embedding.html">layer map</a> draws the same layers in 3-D with four layouts, each scored against the full-space angles.''', path,
               ctls=[dict(name='highlight', label='Highlight', kind='select', options=[('none', 'no highlight')] + [(n, n) for n in nets])])
 
     stage_tail(pg, 2)
@@ -1287,7 +1289,9 @@ def overview():
 <h1>One space for the layers of many networks</h1>
 <p class="lede">Each layer of each network becomes a single unit vector, built from how that layer groups 2,000 shared probe images.
 All layers of all networks then sit in one inner-product space, where we can ask whether separately trained networks pass through the
-same places, and at which depths.</p>''')
+same places, and at which depths.</p>
+<p class="measure"><a class="cta" href="experiments/embedding.html">Open the layer map →</a> every layer of all 46 networks as a point in 3-D, with
+each picture scored against the full-space angles.</p>''')
     pg.add(f'''<h2>The question</h2><div class="prose"><p>Two networks trained separately on the same kind of data often end up representing
 it in similar ways. To say where, and at which depth, every layer of every network needs a coordinate in one common space. LayerSpace
 builds that space from each layer's local neighbourhood structure: which probe images a layer places near which. Each network is
@@ -1313,7 +1317,10 @@ from one site to the next) and the <i>permutation reference</i> (the mean affini
          'Same-site angle against the adjacent step; nearest site; depth and twin retrieval; nine variants and three baselines', '<span class="status">finished</span>'],
         ['<a href="experiments/stage2.html">Stage 2</a>: 23 vision networks (21 pretrained, two untrained controls), ImageNet probe',
          'Do networks of different architecture, size and training pipeline pass near each other, at which depths and in the same order?',
-         'Nearest-site maps between every two networks; 23 × 23 summaries; site-rule, probe and density checks; link to Stage 1', '<span class="status">finished</span>']]))
+         'Nearest-site maps between every two networks; 23 × 23 summaries; site-rule, probe and density checks; link to Stage 1', '<span class="status">finished</span>'],
+        ['<a href="experiments/embedding.html">Layer map</a>: both stages, and all 46 networks together',
+         'Where do the layers sit relative to one another, drawn in 2-D or 3-D, and how far can each picture be trusted?',
+         'PCA, stress MDS, UMAP and diffusion-map layouts, each scored against full-space angles; true nearest layers on click', '<span class="status">viewer</span>']]))
     pg.add(f'''<h2>Main findings</h2><div class="findings">
 <div class="finding"><div class="tag">Stage 1</div><h3>Twins sit about one site step apart in the trunk</h3><p>For ten pairs of ResNet-20s trained from two
 seeds, the same-site angle is {N['s1.tw.lo']} to {N['s1.tw.hi']} times the networks' own adjacent step at b1 to b9, and {N['s1.tw.pool']} and {N['s1.tw.last']}
@@ -1435,9 +1442,14 @@ record: <a href="{REVIEWS_URL}">reviews/README.md</a>.</p></div>''')
 def experiments_index():
     N = NUM
     pg = Page('experiments/index.html', 'LayerSpace: experiments', 'experiments', 'The two LayerSpace experiments: 23 ResNet-20s, and 23 vision networks (21 pretrained, two untrained controls).')
-    pg.add(f'''<div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance.
-Each page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the recorded deviations.</p>
+    pg.add(f'''<div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance,
+and a viewer of all their layers. Each experiment page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the
+recorded deviations.</p>
 <div class="cards">
+<a class="card span" href="embedding.html"><div class="kicker">Viewer · both stages</div><h3>The layer map: every layer as a point</h3>
+<p>All 276 Stage 1 layers, all 399 Stage 2 layers, or all 675 together, in 2-D or 3-D by PCA, stress MDS, UMAP or the diffusion map, one line per
+network. Each picture shows its own fidelity to the full-space angles, and clicking a layer draws its true nearest layers.</p>
+<span class="go">Open the layer map →</span></a>
 <a class="card" href="stage1.html"><div class="kicker">Stage 1 · finished</div><h3>23 ResNet-20s on a CIFAR-10 probe</h3>
 <p>Seed twins, eight tasks, random labels, autoencoders and untrained networks at one fixed architecture; 276 layers; nine variants of the construction
 and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one adjacent site step apart through the trunk; depth is identified for
@@ -1448,6 +1460,201 @@ and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one
 <p><b>Result.</b> Each trained network's nearest network shares its architecture type ({N['s2.nn.arch']} of {N['s2.nn.n']}) and almost always its training
 signal; untrained networks are far from all; the site rule moves the picture more than the probe.</p><span class="go">Open Stage 2 →</span></a>
 </div>''')
+    return pg
+
+
+# ====================================================================== layer map (embedding viewer)
+
+EMBED_SHORT = {'s1-c10': 'Stage 1 · CIFAR-10', 's2-inval': 'Stage 2 · ImageNet', 's2-c10up': 'Stage 2 · CIFAR-10 at 224 px', 'joint': 'Joint · 46 networks'}
+EMBED_LAYOUTS = [('mds', 'stress MDS'), ('umap', 'UMAP'), ('pca', 'PCA'), ('dmap', 'diffusion map')]
+
+
+def embed_payload(E):
+    """The viewer's data: one compact record per roster, from results/embed.json (rounded for the page)."""
+    out = []
+    for R in E['rosters']:
+        nets = [x['net'] for x in R['nets']]
+        out.append(dict(
+            key=R['key'], title=R['title'], short=EMBED_SHORT[R['key']], n=R['n_layers'],
+            nets=[dict(net=x['net'], family=x['family'], arch=x['arch'], signal=x['signal'], recipe=x['recipe'], stage=x['stage'],
+                       n=sum(1 for l in R['layers'] if l['net'] == x['net'])) for x in R['nets']],
+            ni=[nets.index(l['net']) for l in R['layers']], site=[l['site'] for l in R['layers']], idx=[l['index'] for l in R['layers']],
+            depth=[round(l['depth'], 3) for l in R['layers']], readout=[int(bool(l['readout'])) for l in R['layers']],
+            layouts={k: dict(xyz=r(v['xyz'], 3), rho=v['spearman'], nn=v['nn_overlap'], per=v['nn_per_layer']) for k, v in R['layouts'].items()},
+            pca=dict(coords=r(R['pca']['coords'], 4), share=R['pca']['share'], part=R['pca']['participation'],
+                     rho10=R['pca']['spearman10'], nn10=R['pca']['nn_overlap10'], subsets=R['pca']['subsets']),
+            nb=[x['idx'] for x in R['neighbours']], nbt=[r(x['theta'], 3) for x in R['neighbours']]))
+    return dict(k=E['k_nn'], rosters=out)
+
+
+def embedding():
+    N = NUM
+    E = load('embed')
+    assert E['k_nn'] == E['n_neighbours'] == 10, 'the viewer expects the 10 true nearest layers of every layer'
+    ro = {R['key']: R for R in E['rosters']}
+    inv = ro['s2-inval']
+    lay = inv['layouts']
+    for k in ('pca', 'mds', 'umap', 'dmap'):
+        for d in (2, 3):
+            put(f'emb.{k}{d}.rho', lay[f'{k}{d}']['spearman'], 'f2')
+            put(f'emb.{k}{d}.nn', lay[f'{k}{d}']['nn_overlap'], 'pct')
+    put('emb.pca10.rho', inv['pca']['spearman10'], 'f2')
+    put('emb.pca10.nn', inv['pca']['nn_overlap10'], 'pct')
+    put('emb.pca3.share', sum(inv['pca']['share'][:3]), 'pct')
+    shares3 = [sum(R['pca']['share'][:3]) for R in E['rosters']]
+    put('emb.share3.lo', min(shares3), 'pct')
+    put('emb.share3.hi', max(shares3), 'pct')
+    parts = [R['pca']['participation'] for R in E['rosters']]
+    put('emb.part.lo', min(parts), 'f0')
+    put('emb.part.hi', max(parts), 'f0')
+    put('emb.nn.max', max(v['nn_overlap'] for R in E['rosters'] for v in R['layouts'].values()), 'pct')
+    nn10 = [R['pca']['nn_overlap10'] for R in E['rosters']]
+    put('emb.nn10.lo', min(nn10), 'pct')
+    put('emb.nn10.hi', max(nn10), 'pct')
+    # the prose says stress MDS is best for distances and UMAP for neighbourhoods, in every roster and at both dimensions
+    kinds = ('pca', 'mds', 'umap', 'dmap')
+    for R in E['rosters']:
+        for d in (2, 3):
+            assert max(kinds, key=lambda k: R['layouts'][f'{k}{d}']['spearman']) == 'mds', (R['key'], d)
+            assert max(kinds, key=lambda k: R['layouts'][f'{k}{d}']['nn_overlap']) == 'umap', (R['key'], d)
+    # PCA axes read against layer attributes (exact: PCA coordinates are orthogonal projections of the centred layer vectors)
+    P = np.array(inv['pca']['coords'])
+    depth = np.array([l['depth'] for l in inv['layers']])
+    arch_of = {x['net']: x['arch'] for x in inv['nets']}
+    vit = np.array([arch_of[l['net']] == 'vit' for l in inv['layers']], float)
+    put('emb.pc1.depth', abs(spearmanr(P[:, 0], depth)[0]), 'f2')
+    put('emb.pc2.vit', abs(spearmanr(P[:, 1], vit)[0]), 'f2')
+    rd = inv['readings']
+    put('emb.arch.obs', rd['same_arch']['observed'], 'pct')
+    put('emb.arch.cand', rd['same_arch']['candidates'], 'pct')
+    put('emb.arch.t1', rd['same_arch']['by_third'][0], 'pct')
+    put('emb.arch.t2', rd['same_arch']['by_third'][1], 'pct')
+    put('emb.arch.t3', rd['same_arch']['by_third'][2], 'pct')
+    put('emb.depth.obs', rd['depth_gap']['observed'], 'f2')
+    put('emb.depth.chance', rd['depth_gap']['chance'], 'f2')
+    put('emb.depth1.obs', ro['s1-c10']['readings']['depth_gap']['observed'], 'f2')
+    put('emb.depth1.chance', ro['s1-c10']['readings']['depth_gap']['chance'], 'f2')
+    put('emb.own.un', rd['own_net_share']['untrained'], 'pct')
+    put('emb.own.tr', rd['own_net_share']['trained'], 'pct')
+    put('emb.out.un', rd['nearest_outside_median']['untrained'], 'f2')
+    put('emb.out.tr', rd['nearest_outside_median']['trained'], 'f2')
+    put('emb.ntr', rd['n_trained'], 'int')
+    put('emb.nun', rd['n_untrained'], 'int')
+    put('emb.npairs', inv['n_layers'] * (inv['n_layers'] - 1) / 2, 'int')
+    n_tr_nets = sum(x['signal'] != 'none' for x in inv['nets'])
+
+    pg = Page('experiments/embedding.html', 'LayerSpace: layer map', 'experiments',
+              'Every layer of every LayerSpace network as a point in 2-D or 3-D, by PCA, stress MDS, UMAP or a diffusion map, each scored against the full-space angles.')
+    pg.add('''<div class="kicker">Viewer · Stage 1, Stage 2 and both together</div><h1>The layer map</h1>
+<p class="lede">Each point is one layer of one network, and each line follows one network from its first site to its output. The layers span far
+more than three dimensions, so every picture of them loses something. The box beside the picture says how much, and clicking a layer shows which
+of its true neighbours the picture has moved away.</p>''')
+    pg.add(r'''<div class="eq">$$z_A = \sqrt{P_A / N}\,, \qquad \theta(A,B) = \arccos\,\langle z_A, z_B\rangle$$
+<div class="where">A point stands for a layer \(A\), one (network, site) pair, and its unit vector \(z_A\), built from the layer's walk \(P_A\) on
+\(N = 2000\) shared probe images (<a href="../method.html">Method</a>). The angle \(\theta\) between two layer vectors, in radians, is the true
+distance: every fidelity number on this page compares a picture against it.</div></div>''')
+
+    ctl1 = controls_html([
+        dict(name='roster', label='Networks', kind='select', default='s2-inval', options=[(R['key'], EMBED_SHORT[R['key']]) for R in E['rosters']]),
+        dict(name='layout', label='Layout', default='mds', options=EMBED_LAYOUTS),
+        dict(name='dims', label='View', default='3', options=[('3', '3-D'), ('2', '2-D')]),
+        dict(name='colour', label='Colour', kind='select', default='arch', options=[
+            ('arch', 'convnet or ViT'), ('signal', 'training signal'), ('family', 'architecture family'), ('depth', 'relative depth'),
+            ('trust', 'neighbours kept (trust)')])])
+    pcs = [(str(k), f'PC {k}') for k in range(1, 11)]
+    ctl2 = controls_html([dict(name='pcx', label='PCA axes: x', kind='select', default='1', options=pcs),
+                          dict(name='pcy', label='y', kind='select', default='2', options=pcs),
+                          dict(name='pcz', label='z', kind='select', default='3', options=pcs)]).replace('class="controls"', 'class="controls pcbar"', 1)
+    pg.nfig += 1
+    pg.data['embed'] = embed_payload(E)
+    pg.add(f'''<figure class="fig wide" id="fig-embed" data-fig="embed"><div class="ftitle"><span class="fnum">Figure {pg.nfig}.</span>Every layer as a
+point, one line per network from its first site to its readout</div><p class="fsub embsub"></p>{ctl1}{ctl2}
+<div class="embwrap"><div class="plot embplot" role="img" aria-label="Layers of all networks as points in two or three dimensions"></div>
+<aside class="embside" aria-live="polite"><div class="embfid"></div><div class="embscree"></div><div class="embsel"></div></aside></div>
+<div class="emblegend"></div>
+<figcaption>Each point is one layer, placed by the layout named above the plot, and lines join each network's sites in forward order. The box
+beside the plot scores this picture against the true angles; click a layer to list its 10 truly nearest layers and draw links to them, grey where
+the picture also places them among its 10 nearest and red where it moves them further away. The non-linear layouts are rotated onto the PCA axes so
+that switching layouts animates, and every picture is scaled to unit root-mean-square radius, so only PCA axes have a meaning.</figcaption></figure>''')
+
+    pg.add(f'''<h2>Four ways to draw the same space</h2><p class="measure">All four layouts start from the same full-space angles. The numbers are for
+the Stage 2 ImageNet roster in 3-D, with 2-D in brackets. <i>Distance ranks</i> is the Spearman correlation between distance in the picture and
+true angle over all {N['emb.npairs']} layer pairs; <i>neighbours kept</i> is the share of each layer's 10 nearest layers by true angle that are
+also among its 10 nearest in the picture, averaged over layers.</p>''' + table(
+        ['Layout', 'What it does', 'Distance ranks', 'Neighbours kept', 'Read it for'], [
+            ['<b>PCA</b> (principal components)', 'Projects the layer vectors, centred on their mean, onto their leading principal axes. Linear and '
+             'exact: a point is the true vector seen along those axes, so distances in the picture can only shrink. Identical to classical MDS of the '
+             'chord distances.', f"{N['emb.pca3.rho']} ({N['emb.pca2.rho']})", f"{N['emb.pca3.nn']} ({N['emb.pca2.nn']})",
+             'the axes themselves, and how much of the variance a view holds'],
+            ['<b>Stress MDS</b> (SMACOF)', 'Moves the points to match all pairwise angles as closely as it can in the least-squares sense, starting from PCA.',
+             f"{N['emb.mds3.rho']} ({N['emb.mds2.rho']})", f"{N['emb.mds3.nn']} ({N['emb.mds2.nn']})", 'which groups are far apart (best for overall distances)'],
+            ['<b>UMAP</b>', "Keeps each layer's 15 nearest layers together and lets long distances go.",
+             f"{N['emb.umap3.rho']} ({N['emb.umap2.rho']})", f"{N['emb.umap3.nn']} ({N['emb.umap2.nn']})",
+             'who sits next to whom (best for neighbourhoods); the gaps between clusters mean little'],
+            ['<b>Diffusion map</b> (the joint readout)', "The project's construction applied to layers instead of images: a walk between layers "
+             '(perplexity 10), whose leading eigenvectors give the coordinates.',
+             f"{N['emb.dmap3.rho']} ({N['emb.dmap2.rho']})", f"{N['emb.dmap3.nn']} ({N['emb.dmap2.nn']})", 'the walk over layers itself, not fidelity']],
+        num_cols=(2, 3)).replace('class="tablewrap"', 'class="tablewrap wide-t"', 1))
+    pg.add(f'''<p class="measure">PCA with all 10 stored components, which no screen can show, reaches {N['emb.pca10.rho']} and {N['emb.pca10.nn']}.
+The first three components hold {N['emb.pca3.share']} of the variance ({N['emb.share3.lo']} to {N['emb.share3.hi']} across the four rosters); the
+participation ratio of the spectrum, an effective number of dimensions, is {N['emb.part.lo']} to {N['emb.part.hi']}.</p>''')
+
+    fid = [dict(key=R['key'], short=EMBED_SHORT[R['key']], n=R['n_layers'],
+                pts={k: [R['layouts'][k]['spearman'], R['layouts'][k]['nn_overlap']] for k in R['layouts']},
+                pca10=[R['pca']['spearman10'], R['pca']['nn_overlap10']]) for R in E['rosters']]
+    pg.figure('embed-fid', 'What each picture keeps: distance ranks against neighbourhoods · all four rosters',
+              f'''Each marker is one layout (open: 2-D, filled: 3-D, joined by a line), and the star is PCA with all 10 components, which no screen
+can show. Further right keeps overall distances better and higher keeps nearest layers better: <b>of the drawable pictures, stress MDS is furthest
+right and UMAP highest in every roster, in 2-D and in 3-D, and none keeps more than {N['emb.nn.max']} of each layer's 10 nearest layers</b> (10 principal components
+keep {N['emb.nn10.lo']} to {N['emb.nn10.hi']}).''', dict(rosters=fid), legendline=True)
+
+    pg.add(f'''<h2>What the map shows, checked in the full space</h2><p class="measure">Each reading below can be seen in the viewer, and each is
+stated from the full-space angles of the Stage 2 ImageNet roster ({N['emb.ntr']} layers of {n_tr_nets} trained networks, {N['emb.nun']} layers of
+two untrained ones), not from a picture. "In other networks" means among all layers of the other 22 networks.</p><div class="findings">
+<div class="finding"><div class="tag">Architecture</div><h3>Convnets and ViTs take separate routes</h3><p>Of a trained layer's 10 nearest layers in
+other networks, {N['emb.arch.obs']} are of its own architecture class (convnet or ViT), against {N['emb.arch.cand']} of the candidates:
+{N['emb.arch.t1']} and {N['emb.arch.t2']} in the first and second thirds of depth, {N['emb.arch.t3']} in the last third. Colour by <i>convnet or
+ViT</i> (the default) to see it.</p></div>
+<div class="finding"><div class="tag">Depth</div><h3>Paths run side by side in depth</h3><p>A layer's 10 nearest layers in other networks are
+{N['emb.depth.obs']} away in relative depth on average (0 = first site, 1 = output), against {N['emb.depth.chance']} for a random layer of another
+network; {N['emb.depth1.obs']} against {N['emb.depth1.chance']} for the Stage 1 ResNet-20s. In PCA, axis 1 follows depth (Spearman
+{N['emb.pc1.depth']} between a layer's PC 1 coordinate and its relative depth) and axis 2 separates ViTs from convnets ({N['emb.pc2.vit']}).</p></div>
+<div class="finding"><div class="tag">Untrained</div><h3>Untrained networks keep to themselves</h3><p>{N['emb.own.un']} of an untrained layer's
+10 nearest layers are in its own network, against {N['emb.own.tr']} for a trained layer. Its nearest layer in any other network is {N['emb.out.un']}
+rad away at the median, against {N['emb.out.tr']} rad for a trained layer.</p></div></div>''')
+
+    pg.add(r'''<h2>Relation to earlier work</h2><div class="prose"><p><a href="https://arxiv.org/abs/2110.14739">Williams, Kunz, Kornblith and
+Linderman (NeurIPS 2021)</a> define distances between neural representations that obey the triangle inequality and then treat each representation
+as a point. In mouse recordings from the Allen Brain Observatory (Neuropixels), each of 48 brain regions is a point, and the cortical layers of one
+area, such as layers 2/3, 4, 5 and 6a of primary visual cortex, count as separate regions. They embed the distances approximately in a
+20-dimensional Euclidean space by stress MDS (SMACOF) and draw the regions by PCA of that embedding; the regions group by anatomy. They also show
+that MDS straight to two dimensions distorts the distances badly. <a href="https://arxiv.org/abs/2206.10999">Lange, Kwok, Matelsky, Wang, Rolnick
+and Kording (2022)</a> treat the layers of one network as a path through such a space (angular CKA), drawn by MDS to 15 dimensions followed by PCA,
+and compare the paths of ResNets and VGGs trained on CIFAR-10.</p>
+<p>Both start from a table of distances, so they need an approximate Euclidean embedding before PCA. Here the layer vectors \(z\) are unit vectors
+in one inner-product space and the affinity matrix is their Gram matrix, so PCA of the centred vectors is computed exactly from it (it is classical
+MDS of the chords \(\sqrt{2 - 2a}\)). There is no embedding step: a PCA point is the true vector seen along two or three directions, and a picture
+loses only the directions it leaves out, which the fidelity numbers measure. Angular CKA, the arccos of CKA, is also an angle between unit vectors
+(normalised, centred Gram matrices), so the same exact route is open to it. The stress-MDS view here is the kind of low-dimensional embedding that
+Williams et al. caution against; its scores show what it gives up.</p></div>''')
+
+    pg.add(f'''<details class="measure fine"><summary>How the pictures were made</summary><ul>
+<li>All layouts are computed from each roster's stored affinity matrix alone, by <code>analyse_embed.py</code>; no forward passes or walks.</li>
+<li><b>PCA</b>: eigenvectors of \\(HaH\\), with \\(a\\) the affinity matrix and \\(H\\) the centring matrix; coordinates are the eigenvectors times the
+square roots of their eigenvalues (chord units). 10 components are stored; the PCA axes selector draws any two or three of them, and the fidelity
+numbers shown are computed for that choice.</li>
+<li><b>Stress MDS</b>: scikit-learn SMACOF on the angle matrix, one start from the PCA coordinates, up to 1,000 iterations.</li>
+<li><b>UMAP</b>: on the angle matrix as a precomputed distance, 15 neighbours, minimum distance 0.3, fixed seed.</li>
+<li><b>Diffusion map</b>: the joint readout of the specification (quantity 6): cosines of the centred layer vectors, a lazy perplexity-10 walk over
+layers, and its first non-constant eigenvectors times their eigenvalues.</li>
+<li>Each non-PCA layout is rotated onto the PCA axes (orthogonal Procrustes, no scaling), and every picture is scaled to unit root-mean-square
+radius. Neither step changes a fidelity number.</li>
+<li>Fidelity: the Spearman correlation between Euclidean distance in the picture and full-space angle over all layer pairs, and the mean share of
+each layer's 10 nearest layers by angle that are among its 10 nearest in the picture. The <i>trust</i> colouring shows each layer's own share.</li>
+<li>The joint roster uses CIFAR-10 probe images for all 46 networks (32 px for Stage 1, upsampled to 224 px for Stage 2), so it differs from the
+Stage 2 ImageNet roster in probe as well as in networks.</li></ul></details>
+<p class="measure fine">Source: <a href="{REPO}/blob/main/results/embed.json"><code>results/embed.json</code></a>, written by
+<code>analyse_embed.py</code> from the stored affinity matrices of the runs on the Stage 1 and Stage 2 pages.</p>''')
     return pg
 
 
@@ -1473,7 +1680,7 @@ def main():
     for f in ('site.css', 'figs.js'):
         shutil.copy(STATIC / f, DOCS / 'assets' / f)
     (DOCS / '.nojekyll').write_text('')
-    pages = [stage1(), stage2()]
+    pages = [stage1(), stage2(), embedding()]
     pages = [overview(), method(), experiments_index()] + pages
     for p in pages:
         p.write()

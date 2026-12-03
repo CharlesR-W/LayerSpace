@@ -11,9 +11,14 @@
 <header class="topbar"><div class="in"><a class="brand" href="../index.html">Layer<span>Space</span></a><nav><a href="../index.html">Overview</a><a href="../method.html">Method</a><a href="../experiments/index.html" class=active>Experiments</a></nav>
 <a class="ext" href="https://github.com/CharlesR-W/LayerSpace">GitHub repository</a></div></header>
 <main>
-<div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance.
-Each page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the recorded deviations.</p>
+<div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance,
+and a viewer of all their layers. Each experiment page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the
+recorded deviations.</p>
 <div class="cards">
+<a class="card span" href="embedding.html"><div class="kicker">Viewer · both stages</div><h3>The layer map: every layer as a point</h3>
+<p>All 276 Stage 1 layers, all 399 Stage 2 layers, or all 675 together, in 2-D or 3-D by PCA, stress MDS, UMAP or the diffusion map, one line per
+network. Each picture shows its own fidelity to the full-space angles, and clicking a layer draws its true nearest layers.</p>
+<span class="go">Open the layer map →</span></a>
 <a class="card" href="stage1.html"><div class="kicker">Stage 1 · finished</div><h3>23 ResNet-20s on a CIFAR-10 probe</h3>
 <p>Seed twins, eight tasks, random labels, autoencoders and untrained networks at one fixed architecture; 276 layers; nine variants of the construction
 and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one adjacent site step apart through the trunk; depth is identified for
