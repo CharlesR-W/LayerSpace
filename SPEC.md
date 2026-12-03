@@ -398,3 +398,17 @@ $7 to $8, under the $12 rule, so every fidelity in the full run is exact.
   A prefix comparison is also marked unresolved when either operator's gap after mode k is below 1e-8 (eigensolver
   tolerance) or a restricted basis loses rank.
   Per-mode numbers are descriptive only.
+- **Self-affinity tolerance (2026-12-03).** Check 2 asks for a(A, A) = 1 to 1e-6. The stored layer-by-layer
+  matrices are accumulated from float32 layer vectors and miss it: the largest diagonal error is 3.7e-6 for the
+  Stage 1 primary (1.7e-5 for the kNN variants) and 2.3e-5 in Stage 2. In float64 on saved walks the same check
+  holds to 1e-10. The stored values are used as they are; an error of this size moves an angle by at most about
+  0.007 rad near zero and far less at the angles reported.
+- **How the Stage 1 headline fidelities were run (2026-12-03).** The two rank-256 comparison units were preempted
+  and restarted and held up the coordinator for almost two hours, so the 46 exact-fidelity units were started
+  directly, on GPU, and the 23 Procrustes units a second time on CPU containers to get around the workspace's GPU
+  limit. Parts are written once and identical in definition; some pairs were computed twice.
+- **Spend (2026-12-03).** Modal's billing report gives $32.03 for the app that day (A10G $14.20, CPU $8.81,
+  memory $9.01), covering the pilot, Stage 1 and Stage 2. The projections above ($7 to $8 for Stage 1, $7 for
+  Stage 2) counted GPU seconds only and left out the CPU and memory reserved with each container (4 to 8 cores,
+  24 to 48 GiB), the restarted and duplicated units, and the eleven coordinators waiting on queued GPUs. Stage 1
+  therefore went past its $12 rule and the two stages together reached their combined hard stops ($20 and $12).

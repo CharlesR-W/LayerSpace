@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LayerSpace: method</title><meta name="description" content="The objects LayerSpace measures, why each choice was made, and what is and is not claimed.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap"><link rel="stylesheet" href="assets/site.css">
+<script>window.MathJax = {tex: {inlineMath: [['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']]},
+  options: {skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']}, chtml: {scale: 0.97}};</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js" async></script>
+
+</head><body>
+<header class="topbar"><div class="in"><a class="brand" href="index.html">Layer<span>Space</span></a><nav><a href="index.html">Overview</a><a href="method.html" class=active>Method</a><a href="experiments/index.html">Experiments</a></nav>
+<a class="ext" href="https://github.com/CharlesR-W/LayerSpace">GitHub repository</a></div></header>
+<main>
+<div class="kicker">Method</div><h1>What is measured, and why</h1>
+<p class="lede">One construction, applied to each layer alone, then compared pairwise. Every definition below is the specification's;
+<a href="https://github.com/CharlesR-W/LayerSpace/blob/main/SPEC.md">SPEC.md</a> has the full text.</p>
+<h2>Objects</h2>
+<div class="prose">
+<h3>Layer</h3><p>A (network, site) pair. Its data is the Gram matrix \(C\) of centred, row-normalised activations on an ordered probe of
+\(N = 2000\) images: \(C_{ij}\) is the cosine between images \(i\) and \(j\) at that site.</p>
+<h3>Walk</h3><p>The symmetric, doubly stochastic matrix \(P\) with zero diagonal built from \(C\) by the per-point perplexity rule <code>ea100</code>:
+each image's row is calibrated to perplexity 100, averaged with its transpose, then scaled by symmetric Sinkhorn iterations until every row and
+column sums to 1. The final walk's perplexity differs from the target and is reported.</p>
+<h3>Layer vector</h3>$$z = \sqrt{P/N}\ \text{(entrywise)} \in \mathbb{R}^{N^2}, \qquad \|z\| = 1 .$$<p>\(P/N\) is the joint distribution of a
+uniformly chosen probe image and one step of its walk, so \(z\) has unit length. It is built from that layer alone, so adding a network changes
+nothing already embedded.</p>
+<h3>Affinity and angle</h3>$$a(A,B) = \langle z_A, z_B\rangle = \frac{1}{N}\sum_{i,j}\sqrt{P^A_{ij} P^B_{ij}} \in [0,1], \qquad \theta = \arccos a .$$
+<p>The affinity is the Bhattacharyya coefficient of the two pair distributions, and \(\theta\) is half their Fisher–Rao distance in the simplex of pair
+distributions. The affinity matrix over layers is positive semidefinite, so all layers sit in one inner-product space. The chord
+\(\sqrt{2 - 2a}\) is used only for the 2-D pictures.</p>
+<h3>Permutation reference</h3><p>The mean affinity when one layer's probe images are relabelled by a uniform random permutation. It has an exact
+formula, from the sums of \(\sqrt{P_{ij}}\) off and on the diagonal, and is a reference level, not a bound. Results are shown as an excess
+over it, or drawn on angle axes as the arccos of the mean affinity.</p>
+<h3>Within-class reference</h3><p>The mean affinity when images are relabelled by a random permutation within each class (labels used only after
+construction). Also exact. It keeps each walk's class-block weight profile, so it is the agreement retained after within-class relabelling.</p>
+<h3>Adjacent-step yardstick</h3><p>For site \(l\) of a network, the mean of its own angles to sites \(l-1\) and \(l+1\) (one step at the ends). "The
+same place" is read against it: a same-site angle below the two networks' mean adjacent step means the networks are nearer to each other than
+either is to its own neighbouring site.</p>
+<h3>Readouts</h3><ul>
+<li><b>Closeness</b>: the same-site angle between two networks, and its ratio to the mean of their adjacent steps.</li>
+<li><b>Nearest site</b>: for each layer of A, the nearest of B's layers and its site; <b>depth identification</b> is whether that site is the same (or
+within one). It shows depth is identifiable; it does not show that networks are close.</li>
+<li><b>Recipe identification</b> (Stage 1): whether a layer's nearest layer outside its own network is in its seed twin.</li>
+<li><b>Network-level summaries</b> (Stage 2): mean nearest-site angle in each direction and symmetrised, Kendall τ-b of the map (order), share of
+the target's sites hit, early and late halves, and the endpoint angle.</li>
+<li><b>Joint readout</b> (secondary): the affinity matrix treated as data and run through the same construction over layers; it depends on the roster.</li></ul>
+</div>
+<h2>Variants and baselines (Stage 1)</h2><p class="measure">Each is a whole pipeline; the grid isolates one ingredient at a time. The three baselines compare Gram matrices directly and are labelled as baselines wherever they appear.</p><div class="tablewrap"><table class="doc"><thead><tr><th>Name</th><th>Walk rule</th><th>Object</th><th>Comparison</th><th>Isolates</th></tr></thead><tbody><tr><td>primary</td><td>ea100</td><td>\(P\)</td><td>square root</td><td></td></tr><tr><td>perp-30, perp-300</td><td>ea30, ea300</td><td>\(P\)</td><td>square root</td><td>neighbourhood size</td></tr><tr><td>knn-1</td><td>knn15</td><td>\(P\)</td><td>square root</td><td>union-kNN weighting against perplexity weighting</td></tr><tr><td>knn-2, knn-8</td><td>knn15</td><td>\(P^2\), \(P^8\)</td><td>square root</td><td>diffusing the sparse walk</td></tr><tr><td>two-step</td><td>ea100</td><td>\(P^2\)</td><td>square root</td><td>one step against two</td></tr><tr><td>Bures</td><td>ea100</td><td>\(P^2\)</td><td>Bures angle (root fidelity of \(P^2/\mathrm{tr}\,P^2\))</td><td>square root against Bures on the same object</td></tr><tr><td>baseline: CKA <span class="badge base">baseline</span></td><td>none</td><td>doubly centred \(C\)</td><td>arccos of linear CKA</td><td></td></tr><tr><td>baseline: Procrustes <span class="badge base">baseline</span></td><td>none</td><td>\(G = HCH\)</td><td>arccos of the root fidelity of \(G/\mathrm{tr}\,G\)</td><td>the path-space metric of Lange et al. on the Grams</td></tr><tr><td>baseline: neighbour overlap <span class="badge base">baseline</span></td><td>none</td><td>directed 15 nearest by \(C\)</td><td>arccos of the overlap of neighbour sets</td><td></td></tr></tbody></table></div>
+<h2>Why these choices</h2><p class="measure">The owner fixed the walk kernel (perplexity-based, on the dot product), the square-root inner product as the main one with Bures as a check, one shared probe per modality, and building every network separately. The rest was decided on the owner's behalf, as recorded in the specification:</p><div class="tablewrap"><table class="doc"><thead><tr><th>Decision</th><th>Alternative</th></tr></thead><tbody><tr><td>Walk = <code>ea100</code> on the centred cosine (dot product of the normalised view)</td><td>Centred but not row-normalised activations (D C D from the stored norms): a later variant</td></tr><tr><td>Stage 1 = DepthEmbedding&#x27;s 23 ResNet-20s (twins, tasks, untrained, autoencoders at a fixed backbone)</td><td>CoherentModes&#x27; ResNet-20/32/56 + VGG-16 at 8 checkpoints (depth and training time): a later stage</td></tr><tr><td>&quot;Same place&quot; is read against the networks&#x27; own adjacent site steps</td><td>An absolute threshold on the angle; none is principled</td></tr><tr><td>Neighbourhood size as the scale (30, 100, 300)</td><td>Diffusion time on the kNN walk (kept as variants knn-2, knn-8)</td></tr><tr><td>Bures check on P² (positive semidefinite for any symmetric P)</td><td>On a power of the lazy walk, which adds a laziness parameter</td></tr><tr><td>The joint readout is a secondary, roster-dependent view; primary numbers never use it</td><td>Make the meta-level walk the main embedding</td></tr><tr><td>Each network built separately; no depth matching of any kind</td><td>DTW or fractional-depth alignment (not needed for these quantities)</td></tr><tr><td>Stability from seeded split halves of the probe</td><td>Bootstrap over images (needs duplicate-point handling in the kernel)</td></tr></tbody></table></div>
+<h2>What is and is not claimed</h2><div class="prose"><ul>
+<li>Claims are descriptive and about these probes, these networks and these sites. There are no significance tests; site-level and pair-level
+numbers reuse the same networks and are not independent. The 11 Stage 1 twin pairs are 11 different recipes, not replicates.</li>
+<li>Depth and recipe identification show that depth or a twin can be told apart; closeness is read only from angles against the adjacent step
+and the references.</li>
+<li>Nothing is trained on top of the networks, no labels or tasks define the kernel, and no depth alignment is applied. Labels and metadata are
+used only to read results.</li>
+<li>Stage 2 compares published training pipelines; differences between them are not isolated effects of their objectives.</li>
+<li>Two-dimensional pictures are aids; every stated separation is backed by full-space angles. The joint readout is secondary and roster-dependent;
+no primary number uses it.</li>
+<li>Split-half runs measure stability under halving this probe; they are not error bars for the full-probe numbers.</li></ul></div>
+<h2>Review record</h2><div class="prose"><p>The Stage 1 specification went through three rounds of review by one GPT-6.2 Astra agent told the owner's
+fixed commitments and not steered: 18, then 8, then 1 material objection, all taken. Among them: the permutation level is a mean with an exact
+formula, not a bound; identification rates measure identifiability, not closeness; chance levels and pair types were corrected; and the exact
+Procrustes baseline had to be costed. The Stage 2 protocol had two rounds (9, then 1 material objection, all taken), which added the order
+readouts (τ-b, share of sites hit), the site-density check and the endpoint-by-name rule. Two choices the reviewer flagged as the owner's are
+still open: what separation counts as "the same place", and whether a jointly built meta-level map is acceptable as a secondary readout. Full
+record: <a href="https://github.com/CharlesR-W/LayerSpace/blob/main/reviews/README.md">reviews/README.md</a>.</p></div>
+</main>
+<footer>LayerSpace, built 2026-12-03 from <code>results/*.json</code> by <code>site/build_site.py</code>. Figures draw in the browser (Plotly) from the
+numbers embedded in each page; mathematics by MathJax. Code, specification and data: <a href="https://github.com/CharlesR-W/LayerSpace">github.com/CharlesR-W/LayerSpace</a>.</footer>
+</body></html>
