@@ -201,6 +201,17 @@ def spec_bullets(title):
     return out
 
 
+def recipe_rows():
+    body = spec_section('Networks and pair types')
+    rows = []
+    for line in body.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if line.startswith('|') and len(cells) == 3 and not set(cells[0]) <= set('-') and cells[0] != 'Recipe':
+            rows.append([md_inline(c) for c in cells])
+    assert len(rows) == 9, rows   # spec table rows; some rows cover two recipes
+    return rows
+
+
 def decisions_rows():
     body = spec_section('Decisions made on the owner')
     rows = []
@@ -425,6 +436,11 @@ def stage1():
         put(f's1.h.{nick}.dtw', V1[key]['summary']['trained twin']['depth_exact'], 'pct')
         put(f's1.h.{nick}.r', V1[key]['recipe_id']['rate'], 'pct')
         put(f's1.h.{nick}.ad', V1[key]['winner_agreement']['depth'], 'pct')
+    for x in rows5:
+        if x['key'] in ('primary', 'knn-1'):
+            nick = 'prim' if x['key'] == 'primary' else 'knn1'
+            put(f's1.h.{nick}.rt', x['ratio_trunk'])
+            put(f's1.h.{nick}.rh', x['ratio_head'])
     rk = {k: V1[k] for k in ('bures (rank 256)', 'baseline: Procrustes (rank 256)')}
     for k, nick in (('bures (rank 256)', 'b'), ('baseline: Procrustes (rank 256)', 'p')):
         put(f's1.rk.{nick}.med', rk[k]['vs_exact']['median_abs'])
@@ -559,8 +575,8 @@ def stage1():
     pg.add(f'''<div class="kicker"><a href="index.html">Experiments</a> · Stage 1</div>
 <h1>Stage 1: 23 ResNet-20s on one CIFAR-10 probe</h1>
 <p class="lede">Every layer of 23 separately trained ResNet-20s becomes one unit vector. Twins trained from different seeds sit about one
-site step apart through the trunk; depth can be read off between trained classifiers and fails against untrained networks and
-autoencoders; the local-walk angles rank layer pairs almost exactly like CKA and neighbour overlap.</p>
+site step apart through the trunk; depth can be read off between trained classifiers, weakly between the two autoencoder widths, and
+only near chance for autoencoder against classifier and for any network against an untrained one; the local-walk angles rank layer pairs almost exactly like CKA and neighbour overlap.</p>
 <div class="pills"><span class="pill done">finished 2026-12-03</span><span class="pill">run c10-23-20261203-053910</span><span class="pill">no failed units</span><span class="pill">descriptive, no significance tests</span></div>''')
     pg.add(roster_strip([
         ('Networks', '23 ResNet-20s', '11 twin pairs (10 trained, 1 untrained) and one network with shuffled labels',
@@ -569,6 +585,7 @@ autoencoders; the local-walk angles rank layer pairs almost exactly like CKA and
         ('Layers', N['s1.nlayers'], '23 networks × 12 sites; 37,950 layer pairs', None),
         ('Probe', 'c10', '2,000 CIFAR-10 images in one fixed order, shared by every network', None),
         ('Walk', 'ea100', f"perplexity-100 rule; final walk perplexity {N['s1.perp.lo']} to {N['s1.perp.hi']} (median {N['s1.perp.med']})", None)]))
+    pg.add('<details open class="measure"><summary>Recipes on the roster (from the specification)</summary>' + table(['Recipe', 'Networks', 'What it is'], recipe_rows()) + '</details>')
     pg.add(f'''<div class="box result"><div class="label">What this stage found</div>
 <ul class="tight">
 <li><b>Twins are about one step apart in the trunk.</b> For the 10 trained twin pairs the median same-site angle is {N['s1.tw.lo']} to {N['s1.tw.hi']}
@@ -593,7 +610,7 @@ eigengap to speak of (largest gap {N['s1.j.maxgap']} among the first eight modes
 
     pg.figure('s1-excess', 'Affinity of every pair of layers, as excess over the permutation reference · 23 ResNet-20s × 12 sites · c10 probe',
               f'''Each cell is one pair of layers: the affinity \\(a = \\langle z_A, z_B\\rangle\\) minus the exact permutation reference, so 0 means "no more
-alike than after shuffling one layer's image labels" and stronger blue means more alike. <b>Layers at the same site of different networks are more alike
+alike than after shuffling one layer's image labels" and stronger blue means more alike. <b>On average, layers at the same site of different networks are more alike
 than layers at different sites of different networks (mean excess {N['s1.ex.same']} against {N['s1.ex.diff']}), and less alike than adjacent sites of one
 network ({N['s1.ex.adj']}) or even sites two or more apart in one network ({N['s1.ex.far']}).</b> In the site order the diagonal blocks are the same-site
 comparisons; switching to network order shows each network's own 12 × 12 block, which is the brightest structure in the matrix. Range of the
@@ -649,8 +666,9 @@ identification for twins and for other classifier recipes; recipe identification
 the primary. <b>Every pipeline gives nearly the same answers: twin depth identification ranges from {min(x['d_twin'] for x in rows5) * 100:.0f}%
 to {max(x['d_twin'] for x in rows5) * 100:.0f}% and recipe identification on trunk queries from {min(x['r_trunk'] for x in rows5) * 100:.0f}% to
 {max(x['r_trunk'] for x in rows5) * 100:.0f}%, so the local walk identifies depth and recipe about as reliably as CKA and Procrustes on the Grams.</b>
-The one-step kNN walk (knn-1) separates same-site layers slightly more clearly than the primary ({N['s1.h.knn1.dtw']} against {N['s1.d.tw']} twin depth
-identification), the opposite of the hypothesis in the specification. Diffusing the sparse walk to eight steps (knn-8) changes the most
+The one-step kNN walk (knn-1) identifies twin depth slightly more often than the primary ({N['s1.h.knn1.dtw']} against {N['s1.d.tw']}), and on the
+closeness reading its trained-twin ratio is a little lower ({N['s1.h.knn1.rt']} against {N['s1.h.prim.rt']} on trunk sites, {N['s1.h.knn1.rh']} against
+{N['s1.h.prim.rh']} at the head): the opposite of the specification's hypothesis that knn-1 separates same-site layers less clearly. Diffusing the sparse walk to eight steps (knn-8) changes the most
 individual winners ({N['s1.h.knn8.ad']} agreement on depth). The rank-256 rows are truncated fidelities, shown only as a comparison with the exact
 ones in the table below.''', h2h)
     pg.add(f'''<details><summary>Table view of figure {pg.nfig}, and the rank-256 truncations against the exact fidelities</summary>{h2h_table}
@@ -738,8 +756,8 @@ def stage2():
     attrs = dict(zip(nets, D['attrs']))
     off = np.r_[0, np.cumsum(sizes)]
     TH2 = np.array(pv['theta'], float)
-    pg = Page('experiments/stage2.html', 'LayerSpace: Stage 2, 23 pretrained networks', 'experiments',
-              'Stage 2 of LayerSpace: 23 published pretrained vision networks at 224 px on an ImageNet-validation probe.')
+    pg = Page('experiments/stage2.html', 'LayerSpace: Stage 2, 23 vision networks', 'experiments',
+              'Stage 2 of LayerSpace: 23 vision networks at 224 px (21 pretrained, two untrained controls) on an ImageNet-validation probe.')
     N = NUM
 
     # ---- figure 1
@@ -1026,14 +1044,14 @@ def stage2():
     # ================================================================== page text
     roster_chips = [f'{n}' for n in nets]
     pg.add(f'''<div class="kicker"><a href="index.html">Experiments</a> · Stage 2</div>
-<h1>Stage 2: 23 pretrained vision networks at 224 px</h1>
+<h1>Stage 2: 23 vision networks at 224 px (21 pretrained, two untrained controls)</h1>
 <p class="lede">ResNets, ConvNeXts and ViTs trained with labels, self-supervision or image-text pairs, each embedded on 2,000 ImageNet validation
 images and placed in one space. A network's nearest network shares its architecture type and almost always its training signal; untrained
 networks are far from everything; the site rule moves the network-level picture more than the probe does.</p>
 <div class="pills"><span class="pill done">finished 2026-12-03</span><span class="pill">run s2-inval-20261203-064914</span><span class="pill">no failed units</span>
 <span class="pill">comparisons between published pipelines, not isolated objectives</span></div>''')
     pg.add(roster_strip([
-        ('Networks', '23 pretrained', 'no seed twins; families ResNet-50 (7), ViT-B/16 (7), ViT-S/16 (2), seven others', roster_chips),
+        ('Networks', '23 vision networks', '21 pretrained, two untrained controls; no seed twins; families ResNet-50 (7), ViT-B/16 (7), ViT-S/16 (2), seven others', roster_chips),
         ('Sites per network', '10 to 39', 'head-free sites as stored: flattened activations for convnets, class token for ViTs; 399 layers', None),
         ('Probe', 'inval', '40 ImageNet-1k validation classes × 50 images; checks on c10up (Stage 1 images at 224 px)', None),
         ('Walk', 'ea100', 'the Stage 1 construction, unchanged', None)]))
@@ -1061,7 +1079,7 @@ exact Procrustes {N['s2.sp.proc']}.</li>
                ('s2-h2h', 'Head-to-head with the baselines'), ('s2-checks', 'Site-rule and probe checks'), ('s2-link', 'One space with Stage 1'),
                ('s2-path', 'Path picture (2-D aid)')]) + '</ol>')
 
-    pg.figure('s2-excess', 'Affinity of every pair of layers, as excess over the permutation reference · 23 pretrained networks, 399 layers · inval probe',
+    pg.figure('s2-excess', 'Affinity of every pair of layers, as excess over the permutation reference · 23 vision networks, 399 layers · inval probe',
               f'''Networks in the table order of the specification (ResNet-50s, ViT-B/16s, ViT-S/16s, then the others), each block a network's sites from
 stem to readout; orange triangles mark readout sites (<code>pool</code> for ResNets and ConvNeXts, <code>out</code> for ViTs and ConvNeXts).
 Stronger blue means more alike. <b>Every pair of layers is more alike than after shuffling labels (excess {N['s2.ex.min']} to {N['s2.ex.max']}); the
@@ -1086,8 +1104,8 @@ nearer still (median {N['s2.end.med']} rad).''', netmats,
 <b>Within a family the paths run near the diagonal (ResNet-50 with labels against DINO: mean nearest angle {N['s2.m.r50-sup-tv1>r50-dino.ang']},
 τ-b {N['s2.m.r50-sup-tv1>r50-dino.tau']}); across architectures they stay in order and bunch onto a few sites (ResNet-50 against DeiT ViT-B: the
 ViT's 13 sites hit {N['s2.m.vitb-sup-deit>r50-sup-tv1.share']} of the ResNet's); against the untrained ResNet-50 every site maps to its first
-three sites (mean {N['s2.m.r50-sup-tv1>r50-init.ang']} rad).</b> Depth ratios are respected between ResNet-18 and ResNet-101 (τ-b
-{N['s2.m.r18-sup-tv1>r101-sup-tv1.tau']} from 18 to 101) and between DINOv2 ViT-S and ViT-L. MAE's late class-token layers map back to early
+three sites (mean {N['s2.m.r50-sup-tv1>r50-init.ang']} rad).</b> The nearest-site map preserves depth order between ResNet-18 and ResNet-101
+(τ-b {N['s2.m.r18-sup-tv1>r101-sup-tv1.tau']} from 18 to 101) and between DINOv2 ViT-S and ViT-L (τ-b {N['s2.m.vits-dinov2>vitl-dinov2.tau']}). MAE's late class-token layers map back to early
 DeiT layers (τ-b {N['s2.m.vitb-mae>vitb-sup-deit.tau']}); figure 8 shows that this changes under the mean-patch rule.''', dict(pairs=pairs3))
 
     pg.figure('s2-close', 'Same-site angle within a family, one line per pair, with that family\'s references · inval probe',
@@ -1112,11 +1130,11 @@ fractional depth 0.6 to 0.8.''', neigh)
     pg.figure('s2-density', 'Site-density check: network-level readouts on all sites, all block outputs, and 8 block outputs per network · inval probe',
               f'''Networks have 10 to 39 sites, which changes how near a nearest site can be and the adjacent-step yardstick. The readouts were recomputed
 on all block outputs (stems and readouts removed) and on 8 evenly spaced block outputs per network, with adjacent steps recomputed on each
-chain. <b>The network-level picture does not depend on site density: Spearman of the symmetric matrices {N['s2.dn.sp.blocks']} (all sites against
-all blocks), {N['s2.dn.sp.eight']} (against 8 blocks) and {N['s2.dn.sp.be']} (all blocks against 8 blocks); median τ-b {N['s2.dn.tau.all']},
-{N['s2.dn.tau.blocks']} and {N['s2.dn.tau.eight']}.</b> Thinning to 8 sites raises the angles slightly (median {N['s2.dn.path.all']} to
-{N['s2.dn.path.eight']} rad), as expected when fewer candidates are available. The same-family share of neighbours is {N['s2.dn.fam.all']},
-{N['s2.dn.fam.blocks']} and {N['s2.dn.fam.eight']} on the three site lists.''', density)
+chain. <b>The ranking of network pairs is stable across the tested site lists (Spearman of the symmetric matrices {N['s2.dn.sp.blocks']} for all sites
+against all blocks, {N['s2.dn.sp.eight']} against 8 blocks, {N['s2.dn.sp.be']} for all blocks against 8 blocks; median τ-b {N['s2.dn.tau.all']},
+{N['s2.dn.tau.blocks']} and {N['s2.dn.tau.eight']}), while absolute angles and neighbour composition shift: the median angle between trained networks
+goes from {N['s2.dn.path.all']} to {N['s2.dn.path.eight']} rad on 8 sites, and the same-family share of neighbours is {N['s2.dn.fam.all']},
+{N['s2.dn.fam.blocks']} and {N['s2.dn.fam.eight']} on the three site lists.</b> Larger angles on 8 sites are expected when fewer candidates are available.''', density)
 
     pg.figure('s2-h2h', 'Head-to-head: Spearman between the primary and the baselines on the network-level matrix · 23 × 23 · inval probe',
               f'''Each cell is the Spearman correlation between two pipelines' symmetric mean nearest-site matrices (253 network pairs). The table gives the
@@ -1137,14 +1155,17 @@ the probe check reruns everything on the Stage 1 CIFAR-10 images upsampled to 22
 (Spearman {N['s2.probe.path']}; layer level {N['s2.probe.all']}; {N['s2.probe.nnsame']} of 23 nearest networks unchanged); the site rule moves it more
 (Spearman {N['s2.rule.path']}; layer level {N['s2.rule.all']}; {N['s2.rule.nnsame']} of 23 unchanged).</b> The rule mostly moves convnet–ViT pairs: under
 the pooled rule they are {N['s2.rule.cv']} rad nearer at the median, ViT pairs {N['s2.rule.vv']} and convnet pairs {N['s2.rule.cc']}, so part of the gap
-between architecture classes comes from reading ViTs at the class token. Right: the map from DeiT to MAE. MAE's class token
+between architecture classes depends on the site rule. The pooled rule changes both views (channel means for convnets, the mean patch token for
+ViTs), so the shift cannot be assigned to the ViT side alone. Right: the map from DeiT to MAE. MAE's class token
 receives no direct loss in pretraining; with its mean patch token instead, the map sits nearer (mean angle {N['s2.mae.po.ang']} against
 {N['s2.mae.st.ang']} rad), hits more of MAE's sites ({N['s2.mae.po.share']} against {N['s2.mae.st.share']}) and keeps order (τ-b {N['s2.mae.po.tau']} against
-{N['s2.mae.st.tau']}). 15-NN boundary-gap flags: {N['s2.gap.inval']} flagged sites on inval and {N['s2.gap.c10up']} on c10up, so the filtered
+{N['s2.mae.st.tau']}). A site is flagged by the 15-NN boundary-gap check when any probe image's 15th and 16th nearest neighbours are within 1e-9 in
+cosine (so its 15-neighbour set is not well defined); the filtered sensitivity repeats the nearest-site readouts with flagged sites removed. There are
+{N['s2.gap.inval']} flagged sites on inval and {N['s2.gap.c10up']} on c10up, so the filtered
 sensitivity equals the headline; {N['s2.gap.pooled']} sites are flagged under the pooled rule, one image each.''', checks)
 
-    pg.figure('s2-link', 'One space with Stage 1: the 23 ResNet-20s on c10 against the pretrained networks on c10up · labelled as mixing architecture, resolution, preprocessing and training',
-              f'''The ResNet-20s (sites stem to pool) and the pretrained networks were embedded on the same CIFAR-10 images, at 32 px and at 224 px. The
+    pg.figure('s2-link', 'One space with Stage 1: the 23 ResNet-20s on c10 against the 23 Stage 2 networks on c10up · labelled as mixing architecture, resolution, preprocessing and training',
+              f'''The ResNet-20s (sites stem to pool) and the Stage 2 networks were embedded on the same CIFAR-10 images, at 32 px and at 224 px. The
 matrix gives the directed mean nearest-site angle, averaged over the two seeds of each ResNet-20 recipe (hover for each seed). Below: the three
 example maps fixed in advance, each marker a ResNet-20 site placed at its nearest pretrained site and coloured by the angle. <b>ResNet-20
 classifiers are nearer to the pretrained convnets ({N['s2.l.conv.lo']} to {N['s2.l.conv.hi']} rad) than to the trained ViTs ({N['s2.l.vit.lo']} to
@@ -1290,7 +1311,7 @@ from one site to the next) and the <i>permutation reference</i> (the mean affini
         ['<a href="experiments/stage1.html">Stage 1</a>: 23 ResNet-20s, CIFAR-10 probe',
          'Do seed twins and networks trained on other tasks, other trainers, random labels or reconstruction pass through the same places at the same depth?',
          'Same-site angle against the adjacent step; nearest site; depth and twin retrieval; nine variants and three baselines', '<span class="status">finished</span>'],
-        ['<a href="experiments/stage2.html">Stage 2</a>: 23 pretrained networks, ImageNet probe',
+        ['<a href="experiments/stage2.html">Stage 2</a>: 23 vision networks (21 pretrained, two untrained controls), ImageNet probe',
          'Do networks of different architecture, size and training pipeline pass near each other, at which depths and in the same order?',
          'Nearest-site maps between every two networks; 23 × 23 summaries; site-rule, probe and density checks; link to Stage 1', '<span class="status">finished</span>']]))
     pg.add(f'''<h2>Main findings</h2><div class="findings">
@@ -1306,7 +1327,8 @@ differs most: {N['s1.sp.proc']} / {N['s2.sp.proc']}.</p></div>
 <div class="finding"><div class="tag">Stage 2</div><h3>Nearest networks share architecture and training signal</h3><p>Of {N['s2.nn.n']} trained networks,
 {N['s2.nn.arch']} have a nearest network of the same architecture type and {N['s2.nn.sig']} one with the same training signal. Untrained networks are at
 least {N['s2.init.min']} rad from every network; trained pairs are all within {N['s2.tt.max']}.</p></div>
-<div class="finding"><div class="tag">Stage 2</div><h3>The site rule matters more than the probe</h3><p>Spearman of the 23 × 23 network-level matrix:
+<div class="finding"><div class="tag">Stage 2</div><h3>The site rule matters more than the probe</h3><p>The site rule is how a site's activations
+become one vector per image: all activations flattened, a ViT's class token, or the mean over channels or patch tokens. Spearman of the 23 × 23 network-level matrix:
 {N['s2.probe.path']} between the ImageNet and CIFAR-10 probes, {N['s2.rule.path']} between the class-token and mean-patch rules. With mean patch tokens,
 convnet–ViT pairs sit {N['s2.rule.cv']} rad nearer at the median.</p></div>
 <div class="finding"><div class="tag">Did not work</div><h3>Shortcuts and pictures</h3><p>Rank-256 truncated fidelities miss the exact angles by
@@ -1360,8 +1382,8 @@ over it, or drawn on angle axes as the arccos of the mean affinity.</p>
 <h3>Within-class reference</h3><p>The mean affinity when images are relabelled by a random permutation within each class (labels used only after
 construction). Also exact. It keeps each walk's class-block weight profile, so it is the agreement retained after within-class relabelling.</p>
 <h3>Adjacent-step yardstick</h3><p>For site \(l\) of a network, the mean of its own angles to sites \(l-1\) and \(l+1\) (one step at the ends). "The
-same place" is read against it: a same-site angle below the two networks' mean adjacent step means the networks are nearer to each other than
-either is to its own neighbouring site.</p>
+same place" is read against it: a same-site angle below the two networks' average adjacent step means the networks are nearer to each other
+than they are, on average, to their own neighbouring sites.</p>
 <h3>Readouts</h3><ul>
 <li><b>Closeness</b>: the same-site angle between two networks, and its ratio to the mean of their adjacent steps.</li>
 <li><b>Nearest site</b>: for each layer of A, the nearest of B's layers and its site; <b>depth identification</b> is whether that site is the same (or
@@ -1369,7 +1391,10 @@ within one). It shows depth is identifiable; it does not show that networks are 
 <li><b>Recipe identification</b> (Stage 1): whether a layer's nearest layer outside its own network is in its seed twin.</li>
 <li><b>Network-level summaries</b> (Stage 2): mean nearest-site angle in each direction and symmetrised, Kendall τ-b of the map (order), share of
 the target's sites hit, early and late halves, and the endpoint angle.</li>
-<li><b>Joint readout</b> (secondary): the affinity matrix treated as data and run through the same construction over layers; it depends on the roster.</li></ul>
+<li><b>Joint readout</b> (secondary): a walk between layers instead of between images. The layer vectors are centred on the mean layer vector of the
+roster, their cosines are computed from the affinity matrix, and a new perplexity walk (<code>ea10</code>) is built over layers from those cosines; its
+leading eigenvectors give coordinates for every layer. Because the centring uses the roster mean, adding or removing a network changes every
+layer's coordinates.</li></ul>
 </div>''')
     pg.add('<h2>Variants and baselines (Stage 1)</h2><p class="measure">Each is a whole pipeline; the grid isolates one ingredient at a time. The three '
            'baselines compare Gram matrices directly and are labelled as baselines wherever they appear.</p>' + table(
@@ -1409,7 +1434,7 @@ record: <a href="{REVIEWS_URL}">reviews/README.md</a>.</p></div>''')
 
 def experiments_index():
     N = NUM
-    pg = Page('experiments/index.html', 'LayerSpace: experiments', 'experiments', 'The two LayerSpace experiments: 23 ResNet-20s and 23 pretrained networks.')
+    pg = Page('experiments/index.html', 'LayerSpace: experiments', 'experiments', 'The two LayerSpace experiments: 23 ResNet-20s, and 23 vision networks (21 pretrained, two untrained controls).')
     pg.add(f'''<div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance.
 Each page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the recorded deviations.</p>
 <div class="cards">
@@ -1418,8 +1443,8 @@ Each page has every figure of its frozen figure list, the decisions taken on the
 and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one adjacent site step apart through the trunk; depth is identified for
 {N['s1.d.tw']} of twin queries and at chance against untrained networks; the local walk ranks layer pairs like CKA (Spearman {N['s1.sp.cka']}).</p>
 <span class="go">Open Stage 1 →</span></a>
-<a class="card" href="stage2.html"><div class="kicker">Stage 2 · finished</div><h3>23 pretrained networks on an ImageNet probe</h3>
-<p>ResNets, ConvNeXts and ViTs trained with labels, DINO, SwAV, VICReg, MAE, DINOv2/v3 or CLIP, and two untrained networks; 399 layers at 224 px.</p>
+<a class="card" href="stage2.html"><div class="kicker">Stage 2 · finished</div><h3>23 vision networks (21 pretrained, two untrained controls) on an ImageNet probe</h3>
+<p>ResNets, ConvNeXts and ViTs trained with labels, DINO, SwAV, VICReg, MAE, DINOv2/v3 or CLIP, and two untrained controls; 399 layers at 224 px.</p>
 <p><b>Result.</b> Each trained network's nearest network shares its architecture type ({N['s2.nn.arch']} of {N['s2.nn.n']}) and almost always its training
 signal; untrained networks are far from all; the site rule moves the picture more than the probe.</p><span class="go">Open Stage 2 →</span></a>
 </div>''')
