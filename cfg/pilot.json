@@ -1,0 +1,53 @@
+{
+ "probe": "c10",
+ "variants": {
+  "primary": [
+   "ea100",
+   1
+  ],
+  "perp-30": [
+   "ea30",
+   1
+  ],
+  "perp-300": [
+   "ea300",
+   1
+  ],
+  "knn-1": [
+   "knn15",
+   1
+  ],
+  "knn-2": [
+   "knn15",
+   2
+  ],
+  "knn-8": [
+   "knn15",
+   8
+  ],
+  "two-step": [
+   "ea100",
+   2
+  ]
+ },
+ "baselines": [
+  "cka",
+  "knnov",
+  "bures_r",
+  "procrustes_r"
+ ],
+ "fid": [
+  "bures",
+  "procrustes"
+ ],
+ "fid_exact": true,
+ "rank": 256,
+ "rows_per_unit": 12,
+ "half": null,
+ "bures_rule": "ea100",
+ "nets": [
+  "c10-s0",
+  "c10-s1"
+ ],
+ "time_probe": true
+}

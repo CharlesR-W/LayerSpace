@@ -1,0 +1,21 @@
+[project]
+name = "layerspace"
+version = "0.1.0"
+description = "One inner-product space for the layers of many networks"
+requires-python = ">=3.11"
+dependencies = ["numpy", "scipy", "torch"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,7 @@
+{
+ "run_id": "pilot-20261203-051800",
+ "call_id": "fc-01M8Y0W10KHNN42MGDAS5V3ZF5",
+ "cfg": "cfg/pilot.json",
+ "launched": "Thu Dec  3 05:18:01 2026",
+ "gpu": "A10G"
+}
