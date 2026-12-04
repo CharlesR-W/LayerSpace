@@ -1467,6 +1467,24 @@ signal; untrained networks are far from all; the site rule moves the picture mor
 
 EMBED_SHORT = {'s1-c10': 'Stage 1 · CIFAR-10', 's2-inval': 'Stage 2 · ImageNet', 's2-c10up': 'Stage 2 · CIFAR-10 at 224 px', 'joint': 'Joint · 46 networks'}
 EMBED_LAYOUTS = [('mds', 'stress MDS'), ('umap', 'UMAP'), ('pca', 'PCA'), ('dmap', 'diffusion map')]
+_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true">{}</svg>'
+_STROKE = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"'
+# the view bar under the layer map: two groups (playback; view options), none of which changes a score
+EMBED_VIEWBAR = (
+    '<div class="embview">'
+    '<div class="vgrp playback" role="group" aria-label="Walk through depth">'
+    '<button type="button" class="play" aria-pressed="false" title="Reveal every network from its first site to its readout">'
+    + _SVG.format('<path class="i-play" d="M4.5 2.8v10.4l8.8-5.2z"/><path class="i-pause" d="M4 3h2.8v10H4zM9.2 3H12v10H9.2z"/>')
+    + '<span>Walk through depth</span></button>'
+    '<input type="range" min="0" max="100" step="1" value="100" aria-label="Show sites up to this relative depth">'
+    '<output class="dval">all sites</output></div>'
+    '<div class="vgrp viewopts" role="group" aria-label="View options">'
+    '<label class="chk"><input type="checkbox" class="hideun"> Hide untrained <span class="unn"></span></label>'
+    '<button type="button" class="rot" aria-pressed="false" title="Turn the 3-D view slowly; any press on the figure stops it">'
+    + _SVG.format(f'<path d="M13.3 8.6A5.4 5.4 0 1 1 11.6 3.9M12.2 1.6v2.9H9.3" {_STROKE}/>') + '<span>Rotate</span></button>'
+    '<button type="button" class="expand" aria-pressed="false" title="Show the figure on the whole screen">'
+    + _SVG.format(f'<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" {_STROKE}/>') + '<span>Expand</span></button>'
+    '</div></div>')
 
 
 def embed_payload(E):
@@ -1546,13 +1564,9 @@ def embedding():
     pg = Page('experiments/embedding.html', 'LayerSpace: layer map', 'experiments',
               'Every layer of every LayerSpace network as a point in 2-D or 3-D, by PCA, stress MDS, UMAP or a diffusion map, each scored against the full-space angles.')
     pg.add('''<div class="kicker">Viewer · Stage 1, Stage 2 and both together</div><h1>The layer map</h1>
-<p class="lede">Each point is one layer of one network, and each line follows one network from its first site to its output. The layers span far
-more than three dimensions, so every picture of them loses something. The box beside the picture says how much, and clicking a layer shows which
-of its true neighbours the picture has moved away.</p>''')
-    pg.add(r'''<div class="eq">$$z_A = \sqrt{P_A / N}\,, \qquad \theta(A,B) = \arccos\,\langle z_A, z_B\rangle$$
-<div class="where">A point stands for a layer \(A\), one (network, site) pair, and its unit vector \(z_A\), built from the layer's walk \(P_A\) on
-\(N = 2000\) shared probe images (<a href="../method.html">Method</a>). The angle \(\theta\) between two layer vectors, in radians, is the true
-distance: every fidelity number on this page compares a picture against it.</div></div>''')
+<p class="lede">Each point is one layer of one network, and each line follows one network from its first site to its output. The layers
+span far more than three dimensions, so no picture keeps every distance: the box with the figure scores what this one keeps, and clicking a
+layer shows which of its true neighbours the picture moved away.</p>''')
 
     ctl1 = controls_html([
         dict(name='roster', label='Networks', kind='select', default='s2-inval', options=[(R['key'], EMBED_SHORT[R['key']]) for R in E['rosters']]),
@@ -1569,13 +1583,20 @@ distance: every fidelity number on this page compares a picture against it.</div
     pg.data['embed'] = embed_payload(E)
     pg.add(f'''<figure class="fig wide" id="fig-embed" data-fig="embed"><div class="ftitle"><span class="fnum">Figure {pg.nfig}.</span>Every layer as a
 point, one line per network from its first site to its readout</div><p class="fsub embsub"></p>{ctl1}{ctl2}
-<div class="embwrap"><div class="plot embplot" role="img" aria-label="Layers of all networks as points in two or three dimensions"></div>
+<div class="embwrap"><div class="embmain"><div class="plot embplot" role="img" aria-label="Layers of all networks as points in two or three dimensions"></div>
+{EMBED_VIEWBAR}</div>
 <aside class="embside" aria-live="polite"><div class="embfid"></div><div class="embscree"></div><div class="embsel"></div></aside></div>
 <div class="emblegend"></div>
-<figcaption>Each point is one layer, placed by the layout named above the plot, and lines join each network's sites in forward order. The box
-beside the plot scores this picture against the true angles; click a layer to list its 10 truly nearest layers and draw links to them, grey where
-the picture also places them among its 10 nearest and red where it moves them further away. The non-linear layouts are rotated onto the PCA axes so
-that switching layouts animates, and every picture is scaled to unit root-mean-square radius, so only PCA axes have a meaning.</figcaption></figure>''')
+<figcaption>Each point is one layer, placed by the layout named above the plot, and lines join each network's sites in forward order, pale at the
+first site and in full colour at the readout. The box beside the plot scores this picture against the true angles; click a layer to list its 10
+truly nearest layers and draw links to them, grey where the picture also places them among its 10 nearest and red where it moves them further
+away. The non-linear layouts are rotated onto the PCA axes so that switching layouts animates, and every picture is scaled to unit
+root-mean-square radius, so only PCA axes have a meaning (the other layouts carry no axis numbers). <i>Walk through depth</i>, <i>Hide
+untrained</i> and <i>Rotate</i> change only what is drawn: every score is for the whole picture.</figcaption></figure>''')
+    pg.add(r'''<div class="eq">$$z_A = \sqrt{P_A / N}\,, \qquad \theta(A,B) = \arccos\,\langle z_A, z_B\rangle$$
+<div class="where">A point stands for a layer \(A\), one (network, site) pair, and its unit vector \(z_A\), built from the layer's walk \(P_A\) on
+\(N = 2000\) shared probe images (<a href="../method.html">Method</a>). The angle \(\theta\) between two layer vectors, in radians, is the true
+distance: every fidelity number on this page compares a picture against it.</div></div>''')
 
     pg.add(f'''<h2>Four ways to draw the same space</h2><p class="measure">All four layouts start from the same full-space angles. The numbers are for
 the Stage 2 ImageNet roster in 3-D, with 2-D in brackets. <i>Distance ranks</i> is the Spearman correlation between distance in the picture and

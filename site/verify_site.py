@@ -67,7 +67,46 @@ EXERCISE = r'''async page => {
     const rows = fig.querySelectorAll('.embsel tbody tr').length;
     const per = (() => { const R = D.rosters[1]; const X = R.pca.coords.map(p => [p[0], p[1]]); let s = 0;
       X.forEach((_, i) => { const t = new Set(R.nb[i]); s += embKnn(X, i, 10).near.filter(j => t.has(j)).length / 10; }); return s / X.length; })();
-    return {bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1]};
+    // the hovered count, the trust colour, the side panel and the red links agree for the selected layer, also mid-animation
+    const sel = el.__sel, red = getComputedStyle(document.documentElement).getPropertyValue('--s8').trim();
+    const agree = () => {
+      const m = (fig.querySelector('.embsel .selsum') || {textContent: ''}).textContent.match(/keeps (\d+) of 10/);
+      const hov = el.data.flatMap(t => (t.customdata || []).map((ci, k) => [ci, t.text && t.text[k], t])).find(([ci, tx]) => ci === sel && tx);
+      const hm = hov && String(hov[1]).match(/keeps <b>(\d+) of 10/);
+      const tc = hov && hov[2].marker && Array.isArray(hov[2].marker.color) ? hov[2].marker.color[hov[2].customdata.indexOf(sel)] : null;
+      const links = el.data.filter(t => t.mode === 'lines' && t.line && t.line.color === red).reduce((a, t) => a + t.x.filter(v => v != null).length / 2, 0);
+      const missRows = fig.querySelectorAll('.embsel tbody td.miss').length;
+      return {panel: m && +m[1], hover: hm && +hm[1], trust: typeof tc === 'number' ? Math.round(10 * tc) : null, links, missRows};
+    };
+    const a0 = agree();
+    st.layout = 'umap'; syncControls(fig); draw(fig);   // trust colouring switches without animating
+    await new Promise(r => setTimeout(r, 250)); const aMid = agree();
+    await new Promise(r => setTimeout(r, 1200)); const aEnd = agree();
+    const ok = a => a.panel != null && a.panel === a.hover && a.panel === a.trust && a.links === a.missRows && a.links === 10 - a.panel;
+    // with a categorical colouring the switch animates; while it does, no hover, link or ring is drawn for the in-between picture
+    st.colour = 'arch'; st.layout = 'mds'; syncControls(fig); draw(fig); await new Promise(r => setTimeout(r, 1200));
+    st.layout = 'dmap'; syncControls(fig); draw(fig); await new Promise(r => setTimeout(r, 250));
+    const moving = {links: agree().links, hover: el.data.some(t => t.mode === 'markers' && t.hoverinfo !== 'skip' && (t.customdata || []).length),
+      panel: fig.querySelectorAll('.embsel tbody tr').length};
+    await new Promise(r => setTimeout(r, 1200)); const settledArch = agree();
+    const morphOk = moving.links === 0 && !moving.hover && moving.panel === 0 && settledArch.panel === settledArch.hover && settledArch.links === settledArch.missRows;
+    st.colour = 'trust'; st.layout = 'umap'; syncControls(fig); draw(fig); await new Promise(r => setTimeout(r, 300));
+    // view-only options (hide untrained, walk through depth) change neither the scores nor the per-layer counts
+    const R = D.rosters.find(x => x.key === 's2-inval'), V = el.__view, big = () => Array.from(fig.querySelectorAll('.embfid .big b')).map(b => b.textContent).join(' ');
+    el.__sel = null; draw(fig); await new Promise(r => setTimeout(r, 900));
+    const f0 = big(), per0 = embFidelity(R, st, 3, [0, 1, 2], R.layouts.umap3.xyz).per.slice();
+    const drawnIdx = () => el.data.flatMap(t => (t.mode === 'markers' && t.customdata) ? t.customdata : []);
+    const un = new Set(R.ni.map((ni, i) => [ni, i]).filter(([ni]) => R.nets[ni].signal === 'none').map(([, i]) => i));
+    V.hideUn = true; draw(fig);
+    const hide = {fid: big() === f0, none: drawnIdx().every(i => !un.has(i)), note: /untrained networks are hidden/.test(fig.querySelector('.viewnote').textContent),
+      count: fig.querySelector('.viewnote').textContent.includes(`of ${R.nets.filter(x => x.signal === 'none').length} untrained`)};
+    V.hideUn = false; V.depth = 0.3; draw(fig);
+    const depth = {fid: big() === f0, shallow: drawnIdx().every(i => R.depth[i] <= 0.3 + 1e-9), note: !!fig.querySelector('.viewnote')};
+    V.depth = 1; draw(fig);
+    const per1 = embFidelity(R, st, 3, [0, 1, 2], R.layouts.umap3.xyz).per;
+    const view = {hide, depth, per: per0.every((v, i) => v === per1[i]), restored: big() === f0 && !fig.querySelector('.viewnote')};
+    const viewOk = Object.values(hide).every(Boolean) && Object.values(depth).every(Boolean) && view.per && view.restored;
+    return {bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1], agree: [a0, aMid, aEnd, moving, settledArch], agreeOk: ok(a0) && ok(aMid) && ok(aEnd) && morphOk, view, viewOk};
   });
   return JSON.stringify(out);
 }'''
@@ -124,9 +163,13 @@ def browser_checks(out_dir, port):
                     m = re.search(r'Errors: (\d+)', cons)
                     print(f'embedding      exercised 32 views: draw errors {ex["bad"]}  neighbour rows {ex["rows"]}  '
                           f'PCA 1-2 neighbours kept, in browser {ex["per"]:.3f} vs stored {ex["stored"]:.3f}  console errors {m.group(1) if m else "?"}')
-                    if ex['bad'] or ex['rows'] != 10 or abs(ex['per'] - ex['stored']) > 0.01 or (m and int(m.group(1))):
+                    print(f'embedding      selected layer: hover, trust colour, panel and red links agree; none drawn mid-animation '
+                          f'{ex["agreeOk"]} {ex["agree"]}')
+                    print(f'embedding      view-only options leave scores and per-layer counts unchanged {ex["viewOk"]} {ex["view"]}')
+                    if (ex['bad'] or ex['rows'] != 10 or abs(ex['per'] - ex['stored']) > 0.01 or (m and int(m.group(1)))
+                            or not ex['agreeOk'] or not ex['viewOk']):
                         failures.append(('embedding interactions', ex, []))
-        for name, path in (('overview-dark', 'index.html'), ('stage1-dark', 'experiments/stage1.html')):
+        for name, path in (('overview-dark', 'index.html'), ('stage1-dark', 'experiments/stage1.html'), ('embedding-dark', 'experiments/embedding.html')):
             cli('resize', '1440', '900')
             cli('set-color-scheme', 'dark')
             cli('goto', base + path)
