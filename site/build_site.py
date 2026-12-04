@@ -124,6 +124,7 @@ class Page:
         pre = self.pre
         nav = ''.join(f'<a href="{pre}{href}"{" class=active" if key == self.active else ""}>{lab}</a>'
                       for key, href, lab in (('overview', 'index.html', 'Overview'), ('method', 'method.html', 'Method'),
+                                             ('map', 'experiments/embedding.html', 'Layer map'),
                                              ('experiments', 'experiments/index.html', 'Experiments')))
         data = ''.join('<script type="application/json" id="data-' + k + '">'
                        + json.dumps(v, separators=(',', ':'), allow_nan=False).replace('</', '<\\/') + '</script>\n' for k, v in self.data.items())
@@ -1561,7 +1562,7 @@ def embedding():
     put('emb.npairs', inv['n_layers'] * (inv['n_layers'] - 1) / 2, 'int')
     n_tr_nets = sum(x['signal'] != 'none' for x in inv['nets'])
 
-    pg = Page('experiments/embedding.html', 'LayerSpace: layer map', 'experiments',
+    pg = Page('experiments/embedding.html', 'LayerSpace: layer map', 'map',
               'Every layer of every LayerSpace network as a point in 2-D or 3-D, by PCA, stress MDS, UMAP or a diffusion map, each scored against the full-space angles.')
     pg.add('''<div class="kicker">Viewer · Stage 1, Stage 2 and both together</div><h1>The layer map</h1>
 <p class="lede">Each point is one layer of one network, and each line follows one network from its first site to its output. The layers
