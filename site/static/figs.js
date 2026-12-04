@@ -547,6 +547,11 @@ function embScale(t, mode) {
   if (mode === 'depth') return t.dark ? [[0, '#3b2f8a'], [0.35, '#5d4fd0'], [0.7, '#9085e9'], [1, '#d4cefa']] : [[0, '#c3bbf3'], [0.35, '#8c7ee6'], [0.7, '#5a45cf'], [1, '#2b1b80']];
   return t.dark ? [[0, '#e66767'], [0.5, '#6f6e69'], [1, '#86b6ef']] : [[0, '#c8322f'], [0.5, '#a3a29b'], [1, '#1c5cab']];
 }
+function embSample(scale, u) {   // colour at u in [0, 1] on a list of [stop, hex] pairs
+  u = Math.max(0, Math.min(1, u));
+  for (let k = 1; k < scale.length; k++) if (u <= scale[k][0]) return embMix(scale[k - 1][1], scale[k][1], (u - scale[k - 1][0]) / (scale[k][0] - scale[k - 1][0]));
+  return scale[scale.length - 1][1];
+}
 function embRgb(c) {
   c = String(c).trim();
   if (c[0] === '#') { let h = c.slice(1); if (h.length === 3) h = h.split('').map(x => x + x).join(''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); }
@@ -691,9 +696,10 @@ FIG['embed'] = (el, d, c) => {
       `<br>relative depth ${R.depth[i].toFixed(2)} · this picture keeps <b>${Math.round(10 * F.per[i])} of 10</b> true nearest`;
   });
   const sym = R.idx.map((k, i) => (k === 0 ? (D === 3 ? 'square' : 'circle-open') : R.readout[i] ? 'diamond' : 'circle'));   // gl3d draws open glyphs without per-point colour
-  const size = R.idx.map((k, i) => (D === 3 ? (k === 0 ? 5.5 : R.readout[i] ? 7 : 3.4 + 2.6 * R.depth[i]) : (k === 0 ? 9 : R.readout[i] ? 9 : 5 + 2 * R.depth[i])));
+  const size = R.idx.map((k, i) => (D === 3 ? (k === 0 ? 8 : R.readout[i] ? 10 : 6.5 + 1.5 * R.depth[i]) : (k === 0 ? 9.5 : R.readout[i] ? 10 : 6.5 + 1.5 * R.depth[i])));
   const val = c.colour === 'depth' ? R.depth : c.colour === 'trust' ? F.per : null;
-  if (cont) for (let i = 0; i < size.length; i++) size[i] *= D === 3 ? 1.7 : 1.3;   // the colour carries the reading, so the points get bigger and the lines recede
+  const byDepth = c.colour === 'depth', dScale = embScale(t, 'depth');   // depth colours the lines as well as the points; trust colours points only
+  if (c.colour === 'trust') for (let i = 0; i < size.length; i++) size[i] *= D === 3 ? 1.35 : 1.15;   // the points carry the reading, so they get bigger and the lines recede
   const ptCol = i => (cont ? null : embTint(t, netCol[R.ni[i]], R.depth[i]));
   const ghost = t.dark ? embMix(t.surface, t.ink2, 0.2) : embMix(t.surface, t.ink2, 0.16);
   const dimPt = t.dark ? embMix(t.surface, t.ink2, 0.24) : embMix(t.surface, t.ink2, 0.28);
@@ -704,7 +710,7 @@ FIG['embed'] = (el, d, c) => {
     const P = (i, k) => (i == null ? null : Xc[i][k]);
     const xyzOf = pts => { const o = {x: pts.map(p => (p ? p[0] : null)), y: pts.map(p => (p ? p[1] : null))}; if (D === 3) o.z = pts.map(p => (p ? p[2] : null)); return o; };
     const xyz = idx => { const o = {x: idx.map(i => P(i, 0)), y: idx.map(i => P(i, 1))}; if (D === 3) o.z = idx.map(i => P(i, 2)); return o; };
-    const lineW = D === 3 ? 4.5 : 1.7;
+    const lineW = D === 3 ? 3 : 1.7;   // thinner than the site markers, so each layer reads as a bead on its path
     // each network's path up to the depth cut; the cut point is interpolated between two sites so the reveal is smooth
     const path = i => {
       const idx = [...Array(R.nets[i].n).keys()].map(k => starts[i] + k), pts = [], dep = [];
@@ -729,6 +735,7 @@ FIG['embed'] = (el, d, c) => {
         if (pts.length < 2) continue;
         const ln = {width: on[i] && iso.size ? lineW * 1.35 : lineW};
         if (!on[i]) Object.assign(ln, {color: ghost, width: 2});
+        else if (byDepth) Object.assign(ln, {color: dep, colorscale: dScale, cmin: 0, cmax: 1});
         else if (cont) Object.assign(ln, {color: ghost, width: 2});
         else Object.assign(ln, {color: dep, colorscale: [[0, embTint(t, netCol[i], 0)], [1, netCol[i]]], cmin: 0, cmax: 1});
         if (netDash[i] && on[i]) ln.dash = 'dash';
@@ -741,8 +748,8 @@ FIG['embed'] = (el, d, c) => {
         const {pts, dep} = path(i);
         for (let q = 1; q < pts.length; q++) {
           const m = Math.round(((dep[q - 1] + dep[q]) / 2) * 4) / 4;
-          const col = !on[i] ? ghost : cont ? ghost : embTint(t, netCol[i], m);
-          const w = !on[i] ? 1 : cont ? 1 : (iso.size ? lineW * 1.5 : lineW), dash = netDash[i] && on[i] ? 'dash' : 'solid';
+          const col = !on[i] ? ghost : byDepth ? embSample(dScale, m) : cont ? ghost : embTint(t, netCol[i], m);
+          const w = !on[i] ? 1 : cont && !byDepth ? 1 : (iso.size ? lineW * 1.5 : lineW), dash = netDash[i] && on[i] ? 'dash' : 'solid';
           const key = col + '|' + w + '|' + dash;
           if (!groups.has(key)) groups.set(key, {col, w, dash, pts: []});
           groups.get(key).pts.push(pts[q - 1], pts[q], null);
@@ -762,8 +769,8 @@ FIG['embed'] = (el, d, c) => {
       colorbar: cbar(c.colour === 'depth' ? 'relative depth (0 = first site, 1 = output)' : 'share of its 10 true nearest layers kept',
         narrow ? {orientation: 'h', x: 0.5, xanchor: 'center', y: -0.02, yanchor: 'top', len: 0.9, thickness: 10, title: {side: 'top'}} : {len: 0.5, x: 0.98, thickness: 11})});
     else mk.color = pts[0].map(ptCol);
-    if (D === 2) mk.line = {width: pts[0].map(i => (sym[i] === 'circle-open' ? 1.8 : 0)), color: cont ? t.ink2 : pts[0].map(ptCol)};
-    else mk.line = {width: 0, color: t.surface};
+    if (D === 2) mk.line = {width: pts[0].map(i => (sym[i] === 'circle-open' ? 1.8 : 0.9)), color: pts[0].map(i => (sym[i] !== 'circle-open' ? t.surface : byDepth ? embSample(dScale, R.depth[i]) : cont ? t.ink2 : ptCol(i)))};
+    else mk.line = {width: 1, color: t.surface};
     T.push(Object.assign({type, mode: 'markers', showlegend: false, customdata: pts[0], text: pts[0].map(i => hover[i]), hovertemplate: '%{text}<extra></extra>', marker: mk},
       settled ? {} : {hoverinfo: 'skip', hovertemplate: null}, xyz(pts[0])));
     if (fronts.length) T.push(Object.assign({type, mode: 'markers', hoverinfo: 'skip', showlegend: false,

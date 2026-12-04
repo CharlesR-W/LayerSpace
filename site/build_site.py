@@ -1572,8 +1572,8 @@ layer shows which of its true neighbours the picture moved away.</p>''')
         dict(name='roster', label='Networks', kind='select', default='s2-inval', options=[(R['key'], EMBED_SHORT[R['key']]) for R in E['rosters']]),
         dict(name='layout', label='Layout', default='mds', options=EMBED_LAYOUTS),
         dict(name='dims', label='View', default='3', options=[('3', '3-D'), ('2', '2-D')]),
-        dict(name='colour', label='Colour', kind='select', default='arch', options=[
-            ('arch', 'convnet or ViT'), ('signal', 'training signal'), ('family', 'architecture family'), ('depth', 'relative depth'),
+        dict(name='colour', label='Colour', kind='select', default='depth', options=[
+            ('depth', 'relative depth'), ('arch', 'convnet or ViT'), ('signal', 'training signal'), ('family', 'architecture family'),
             ('trust', 'neighbours kept (trust)')])])
     pcs = [(str(k), f'PC {k}') for k in range(1, 11)]
     ctl2 = controls_html([dict(name='pcx', label='PCA axes: x', kind='select', default='1', options=pcs),
@@ -1635,7 +1635,7 @@ two untrained ones), not from a picture. "In other networks" means among all lay
 <div class="finding"><div class="tag">Architecture</div><h3>Convnets and ViTs take separate routes</h3><p>Of a trained layer's 10 nearest layers in
 other networks, {N['emb.arch.obs']} are of its own architecture class (convnet or ViT), against {N['emb.arch.cand']} of the candidates:
 {N['emb.arch.t1']} and {N['emb.arch.t2']} in the first and second thirds of depth, {N['emb.arch.t3']} in the last third. Colour by <i>convnet or
-ViT</i> (the default) to see it.</p></div>
+ViT</i> to see it.</p></div>
 <div class="finding"><div class="tag">Depth</div><h3>Paths run side by side in depth</h3><p>A layer's 10 nearest layers in other networks are
 {N['emb.depth.obs']} away in relative depth on average (0 = first site, 1 = output), against {N['emb.depth.chance']} for a random layer of another
 network; {N['emb.depth1.obs']} against {N['emb.depth1.chance']} for the Stage 1 ResNet-20s. In PCA, axis 1 follows depth (Spearman
