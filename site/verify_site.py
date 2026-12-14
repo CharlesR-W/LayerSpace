@@ -10,6 +10,7 @@ import argparse
 import functools
 import http.server
 import json
+import os
 import re
 import subprocess
 import sys
@@ -21,8 +22,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 DOCS, RES = ROOT / 'docs', ROOT / 'results'
 PAGES = [('overview', 'index.html'), ('method', 'method.html'), ('experiments', 'experiments/index.html'),
-         ('stage1', 'experiments/stage1.html'), ('stage2', 'experiments/stage2.html'), ('embedding', 'experiments/embedding.html')]
-SESSION = 'ls-check'
+         ('stage1', 'experiments/stage1.html'), ('stage2', 'experiments/stage2.html'), ('embedding', 'experiments/embedding.html'),
+         ('lm', 'experiments/lm.html')]
+SESSION = f'ls-check-{os.getpid()}'   # per run: two agents verifying at once must not close each other's browser
 
 SETTLE = r'''async page => {
   await page.waitForLoadState('load');
@@ -106,7 +108,32 @@ EXERCISE = r'''async page => {
     const per1 = embFidelity(R, st, 3, [0, 1, 2], R.layouts.umap3.xyz).per;
     const view = {hide, depth, per: per0.every((v, i) => v === per1[i]), restored: big() === f0 && !fig.querySelector('.viewnote')};
     const viewOk = Object.values(hide).every(Boolean) && Object.values(depth).every(Boolean) && view.per && view.restored;
-    return {bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1], agree: [a0, aMid, aEnd, moving, settledArch], agreeOk: ok(a0) && ok(aMid) && ok(aEnd) && morphOk, view, viewOk};
+    // geometries: every roster x geometry draws, alone and side by side; the browser's shared-neighbour counts equal the stored ones
+    const gm = {bad: [], drawn: 0, sharedErr: 0};
+    for (const R of D.rosters) for (const g of R.geoms) for (const panels of ['one', 'two']) {
+      Object.assign(st, {roster: R.key, geom: g.key, cmp: 'cka', panels, layout: panels === 'two' ? 'umap' : 'pca', dims: panels === 'two' ? '2' : '3', colour: 'shared'});
+      syncControls(fig); draw(fig); await new Promise(r => setTimeout(r, 30));
+      if (/draw error/.test(fig.textContent) || (panels === 'two' && !fig.querySelector('.embplot2 .main-svg'))) gm.bad.push(R.key + ' ' + g.key + ' ' + panels); else gm.drawn++;
+    }
+    for (const R of D.rosters) for (const k of Object.keys(R.cmp.per)) {
+      const sh = embShared(embGeom(R, R.cmp.primary), embGeom(R, k)); gm.sharedErr = Math.max(gm.sharedErr, ...sh.map((v, i) => Math.abs(v - R.cmp.per[k][i]))); }
+    // side by side, a selected layer: in each map the red links are its 10 nearest that the other geometry does not share, and hover rings it in the other map
+    Object.assign(st, {roster: 's2-c10up', geom: 'ea100', cmp: 'cka_raw', panels: 'two', layout: 'mds', dims: '2', colour: 'arch'}); syncControls(fig); draw(fig);
+    await new Promise(r => setTimeout(r, 1300));
+    const Rc = D.rosters.find(x => x.key === 's2-c10up'), si = Rc.cmp.per.cka_raw.findIndex(v => v <= 0.6);   // a layer the two geometries disagree on
+    const el2 = fig.querySelector('.embplot2'); el.emit('plotly_click', {points: [{data: {customdata: [si]}, pointNumber: 0}]}); await new Promise(r => setTimeout(r, 400));
+    const reds = P => P.data.filter(t => t.mode === 'lines' && t.line && t.line.color === red).reduce((a, t) => a + t.x.filter(v => v != null).length / 2, 0);
+    const A = embGeom(Rc, 'ea100').nb[si], B = embGeom(Rc, 'cka_raw').nb[si], nBoth = A.filter(j => B.includes(j)).length;
+    const pm = fig.querySelector('.embsel').textContent.match(/(\d+) of 10 are also among/);
+    el.emit('plotly_hover', {points: [{data: {customdata: [5]}, pointNumber: 0}]}); await new Promise(r => setTimeout(r, 200));
+    const ring = (el2.data.find(t => t.name === 'peer-ring') || {x: []}).x.length;
+    const two = {layer: si, left: reds(el), right: reds(el2), want: 10 - nBoth, panel: pm && +pm[1], nBoth, ring, inBoth: fig.querySelectorAll('.embsel td.nob').length,
+      scatter: !!fig.querySelector('.embcmp .cellplot .main-svg')};
+    const twoOk = two.left === two.want && two.right === two.want && two.panel === nBoth && two.inBoth === two.want && two.ring === 1 && two.scatter && si >= 0 && nBoth < 10;
+    Object.assign(st, {panels: 'one', geom: 'ea100'}); el.__sel = null; syncControls(fig); draw(fig);
+    const geomOk = !gm.bad.length && gm.sharedErr < 1e-9;
+    return {bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1], agree: [a0, aMid, aEnd, moving, settledArch], agreeOk: ok(a0) && ok(aMid) && ok(aEnd) && morphOk, view, viewOk,
+      gm, geomOk, two, twoOk};
   });
   return JSON.stringify(out);
 }'''
@@ -166,8 +193,11 @@ def browser_checks(out_dir, port):
                     print(f'embedding      selected layer: hover, trust colour, panel and red links agree; none drawn mid-animation '
                           f'{ex["agreeOk"]} {ex["agree"]}')
                     print(f'embedding      view-only options leave scores and per-layer counts unchanged {ex["viewOk"]} {ex["view"]}')
+                    print(f'embedding      geometries: {ex["gm"]["drawn"]} roster x geometry x panel views drawn, failures {ex["gm"]["bad"]}, '
+                          f'shared-neighbour counts vs stored max error {ex["gm"]["sharedErr"]:.2g}  {ex["geomOk"]}')
+                    print(f'embedding      side by side, selected layer: red links, panel count, "in both" column and hover ring agree {ex["twoOk"]} {ex["two"]}')
                     if (ex['bad'] or ex['rows'] != 10 or abs(ex['per'] - ex['stored']) > 0.01 or (m and int(m.group(1)))
-                            or not ex['agreeOk'] or not ex['viewOk']):
+                            or not ex['agreeOk'] or not ex['viewOk'] or not ex['geomOk'] or not ex['twoOk']):
                         failures.append(('embedding interactions', ex, []))
         for name, path in (('overview-dark', 'index.html'), ('stage1-dark', 'experiments/stage1.html'), ('embedding-dark', 'experiments/embedding.html')):
             cli('resize', '1440', '900')
@@ -209,6 +239,7 @@ def number_checks():
     E = json.loads((RES / 'embed.json').read_text())
     em = next(R for R in E['rosters'] if R['key'] == 's2-inval')
     em_arch = em['readings']['same_arch']['observed']
+    cka = [(R['compare']['geoms'][k]['spearman'][0], R['compare']['geoms'][k]['nn_overlap']) for R in E['rosters'] for k in ('cka', 'cka_raw')]
     checks = [
         ('index.html', f"{100 * tw['depth_exact']:.0f}%", 'Stage 1 twin depth identification'),
         ('experiments/stage1.html', f"{100 * s1['variants']['primary']['recipe_id']['rate']:.0f}%", 'Stage 1 recipe identification'),
@@ -224,6 +255,9 @@ def number_checks():
         ('experiments/embedding.html', f"{em['layouts']['mds3']['spearman']:.2f}", 'Layer map: stress MDS 3-D Spearman (Stage 2 ImageNet)'),
         ('experiments/embedding.html', f"{100 * em['layouts']['umap3']['nn_overlap']:.0f}%", 'Layer map: UMAP 3-D neighbours kept'),
         ('experiments/embedding.html', f"{100 * em_arch:.0f}%", 'Layer map: same-architecture share among nearest other-network layers'),
+        ('experiments/embedding.html', f"{min(x[0] for x in cka):.2f}", 'Layer map: lowest Spearman of CKA against the walk'),
+        ('experiments/embedding.html', f"{100 * (1 - max(x[1] for x in cka)):.0f}%", 'Layer map: fewest of 10 nearest layers CKA replaces'),
+        ('experiments/embedding.html', f"{100 * (1 - min(x[1] for x in cka)):.0f}%", 'Layer map: most of 10 nearest layers CKA replaces'),
     ]
     numbers = json.loads((ROOT / 'site' / 'numbers.json').read_text())
     fails = []

@@ -1,0 +1,15 @@
+{
+ "run_id": "lm-20261214-131136",
+ "call_id": "fc-01M9V8DH24FVCXTFGR9Y1YEHX1",
+ "cfg": "cfg/lm.json",
+ "launched": "Mon Dec 14 13:47:53 2026",
+ "gpu": "A10G",
+ "runs": {
+  "tok-prose-a": "lm-tok-prose-a-lm-20261214-131136",
+  "tok-prose-b": "lm-tok-prose-b-lm-20261214-131136",
+  "tok-code-a": "lm-tok-code-a-lm-20261214-131136",
+  "tok-code-b": "lm-tok-code-b-lm-20261214-131136",
+  "doc-prose": "lm-doc-prose-lm-20261214-131136",
+  "doc-code": "lm-doc-code-lm-20261214-131136"
+ }
+}

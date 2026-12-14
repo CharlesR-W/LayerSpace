@@ -15,6 +15,13 @@ recompute the per-layer overlap for any choice of principal components).  The PC
 choice of 2 or 3 of the 10 components (`pca.subsets`, key "i,j" or "i,j,k", zero-based, sorted).  `readings` holds a
 few full-space summaries quoted by the site (nearest layers outside a layer's own network: architecture, depth, stage).
 
+Each roster also carries `geoms`: the same layouts, components and neighbours for every stored geometry of that roster
+(the walk at several neighbourhood sizes and two CKA matrices, ordered local to global; the primary one repeats the
+top-level fields), each rotated onto the primary's layout so that switching geometry moves points as little as
+possible.  `compare` sets each geometry against the primary: Spearman of the angles over layer pairs (all, within one
+network, between networks), each layer's share of its 10 nearest layers kept, and a sample of layer pairs with their
+angle in every geometry (for a scatter).
+
     uv run --group embed python analyse_embed.py
 """
 import itertools
@@ -35,6 +42,16 @@ ROSTERS = [  # key, run directory, results file carrying the metadata, title
     ('s2-c10up', 's2-c10up-20261203-064915', 's2-c10up', 'Stage 2 · 23 vision networks · upsampled CIFAR-10 probe'),
     ('joint', 's2-joint-20261203-064916', 's2-joint', 'Joint · all 46 networks · CIFAR-10 probe images (32 px for Stage 1, upsampled to 224 px for Stage 2)'),
 ]
+
+
+GEOMS = [  # space file, key, label, family; ordered local -> global.  A roster uses those it has stored.
+    ('perp-30', 'ea30', 'walk, 30 neighbours', 'walk'),
+    ('primary', 'ea100', 'walk, 100 neighbours (primary)', 'walk'),
+    ('perp-300', 'ea300', 'walk, 300 neighbours', 'walk'),
+    ('cka', 'cka', 'CKA, unit-length activations', 'cka'),
+    ('cka_raw', 'cka_raw', 'CKA, raw activations', 'cka'),
+]
+N_SCATTER = 1500
 
 
 def load_json(name):
@@ -120,7 +137,9 @@ def readings(theta, attrs, layers):
     return r
 
 
-def embed(a):
+def embed(a, ref=None):
+    """`ref`: the primary geometry's PCA coordinates.  Layouts are then rotated onto it, and each principal component
+    takes the sign that agrees with the primary's component of the same rank (the axes stay this geometry's own)."""
     from sklearn.manifold import MDS
     import umap
     n = len(a)
@@ -132,7 +151,10 @@ def embed(a):
     w, V = w[::-1], V[:, ::-1]
     pos = np.clip(w, 0, None)
     pca = V[:, :N_PCA] * np.sqrt(pos[:N_PCA])
+    if ref is not None:
+        pca = pca * np.where((pca * ref).sum(0) < 0, -1, 1)
     out = dict(pca=pca, share=(pos[:N_PCA] / pos.sum()), participation=float(pos.sum() ** 2 / (pos ** 2).sum()))
+    pca = pca if ref is None else ref                               # what the non-linear layouts are rotated onto
     for d in (2, 3):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
@@ -148,6 +170,35 @@ def embed(a):
     out['dmap2'] = procrustes_to(co[:, :2], pca)  # the first two diffusion coordinates, rotated in their own plane
     out['dmap_eigenvalues'] = j['eigenvalues']
     return theta, out
+
+
+def block(a, ref=None):
+    """Layouts, principal components and neighbours of one geometry (one Gram of unit vectors over the layers)."""
+    theta, e = embed(a, ref)
+    true_nn = knn_sets(theta, K_NN)
+    layouts = {}
+    for name, X in [('pca2', e['pca'][:, :2]), ('pca3', e['pca'][:, :3]), ('mds2', e['mds2']), ('mds3', e['mds3']),
+                    ('umap2', e['umap2']), ('umap3', e['umap3']), ('dmap2', e['dmap2']), ('dmap3', e['dmap3'])]:
+        X = np.round(unit_scale(X), 3)  # score exactly the coordinates the page draws
+        rho, per = fidelity(X, theta, true_nn)
+        layouts[name] = dict(xyz=X.tolist(), spearman=round(rho, 3),
+                             nn_overlap=round(float(per.mean()), 3), nn_per_layer=np.round(per, 2).tolist())
+    e['pca'] = np.round(e['pca'], 4)  # as stored and drawn
+    rho10, per10 = fidelity(e['pca'], theta, true_nn)
+    subsets = {}
+    for d in (2, 3):
+        for cols in itertools.combinations(range(N_PCA), d):
+            rho, per = fidelity(e['pca'][:, cols], theta, true_nn)
+            subsets[','.join(map(str, cols))] = [round(rho, 3), round(float(per.mean()), 3)]
+    nn = knn_sets(theta, N_NEIGH)
+    return dict(
+        theta=theta, layouts=layouts,
+        pca=dict(coords=e['pca'].tolist(), share=np.round(e['share'], 4).tolist(),
+                 participation=round(e['participation'], 1), spearman10=round(rho10, 3), nn_overlap10=round(float(per10.mean()), 3),
+                 subsets=subsets),
+        dmap_eigenvalues=np.round(e['dmap_eigenvalues'], 4).tolist(),
+        neighbours=[dict(idx=row.tolist(), theta=np.round(theta[i, row], 4).tolist()) for i, row in enumerate(nn)],
+        theta_range=[round(float(theta[np.triu_indices(len(a), 1)].min()), 4), round(float(theta.max()), 4)])
 
 
 def main():
@@ -171,34 +222,43 @@ def main():
         sizes = [int(x) for x in z['sizes']] if 'sizes' in z.files else [12] * len(nets)
         assert sizes == [sum(l['net'] == n for l in layers) for n in nets] and len(layers) == len(a), f'{key}: layer layout'
         assert all(l['index'] == i for n in nets for i, l in enumerate(x for x in layers if x['net'] == n)), f'{key}: site order'
-        theta, e = embed(a)
-        true_nn = knn_sets(theta, K_NN)
-        layouts = {}
-        for name, X in [('pca2', e['pca'][:, :2]), ('pca3', e['pca'][:, :3]), ('mds2', e['mds2']), ('mds3', e['mds3']),
-                        ('umap2', e['umap2']), ('umap3', e['umap3']), ('dmap2', e['dmap2']), ('dmap3', e['dmap3'])]:
-            X = np.round(unit_scale(X), 3)  # score exactly the coordinates the page draws
-            rho, per = fidelity(X, theta, true_nn)
-            layouts[name] = dict(xyz=X.tolist(), spearman=round(rho, 3),
-                                 nn_overlap=round(float(per.mean()), 3), nn_per_layer=np.round(per, 2).tolist())
-        e['pca'] = np.round(e['pca'], 4)  # as stored and drawn
-        rho10, per10 = fidelity(e['pca'], theta, true_nn)
-        subsets = {}
-        for d in (2, 3):
-            for cols in itertools.combinations(range(N_PCA), d):
-                rho, per = fidelity(e['pca'][:, cols], theta, true_nn)
-                subsets[','.join(map(str, cols))] = [round(rho, 3), round(float(per.mean()), 3)]
-        nn = knn_sets(theta, N_NEIGH)
+        prim = block(a)
+        geoms, thetas = [], {}
+        for f, gkey, label, fam in GEOMS:
+            path = ROOT / 'data' / run / 'space' / f'{f}.npz'
+            if not path.exists():
+                continue
+            if f == 'primary':
+                g = prim
+            else:
+                zz = np.load(path, allow_pickle=True)
+                assert [str(x) for x in zz['nets']] == nets and zz['value'].shape == a.shape, f'{key}/{f}: layer layout'
+                g = block(zz['value'].astype(float), ref=np.asarray(prim['pca']['coords']))
+            thetas[gkey] = g.pop('theta')
+            geoms.append(dict(key=gkey, label=label, family=fam, primary=f == 'primary', **g))
+        pkey = next(g['key'] for g in geoms if g['primary'])
+        theta = thetas[pkey]
+        net_of = np.array([l['net'] for l in layers])
+        iu = np.triu_indices(len(a), 1)
+        same = net_of[iu[0]] == net_of[iu[1]]
+        rng = np.random.default_rng(0)
+        pick = np.sort(np.concatenate([rng.permutation(np.nonzero(m)[0])[:N_SCATTER] for m in (same, ~same)]))
+        nn_p = knn_sets(theta, K_NN)
+        compare = dict(primary=pkey, strata=['all pairs', 'same network', 'other network'], geoms={},
+                       scatter=dict(i=iu[0][pick].tolist(), j=iu[1][pick].tolist(), same_net=same[pick].astype(int).tolist(),
+                                    theta={k: np.round(t[iu][pick], 3).tolist() for k, t in thetas.items()}))
+        for k, t in thetas.items():
+            if k == pkey:
+                continue
+            ov = np.array([len(set(x) & set(y)) / K_NN for x, y in zip(nn_p, knn_sets(t, K_NN))])
+            compare['geoms'][k] = dict(spearman=[round(float(spearmanr(theta[iu][m], t[iu][m])[0]), 3) for m in (slice(None), same, ~same)],
+                                       nn_overlap=round(float(ov.mean()), 3), nn_per_layer=np.round(ov, 2).tolist())
         result['rosters'].append(dict(
-            key=key, title=title, run=run, n_layers=len(a), nets=attrs, layers=layers, layouts=layouts,
-            pca=dict(coords=np.round(e['pca'], 4).tolist(), share=np.round(e['share'], 4).tolist(),
-                     participation=round(e['participation'], 1), spearman10=round(rho10, 3), nn_overlap10=round(float(per10.mean()), 3),
-                     subsets=subsets),
-            readings=readings(theta, attrs, layers),
-            dmap_eigenvalues=np.round(e['dmap_eigenvalues'], 4).tolist(),
-            neighbours=[dict(idx=row.tolist(), theta=np.round(theta[i, row], 4).tolist()) for i, row in enumerate(nn)],
-            theta_range=[round(float(theta[np.triu_indices(len(a), 1)].min()), 4), round(float(theta.max()), 4)]))
-        print(key, len(a), {k: (v['spearman'], v['nn_overlap']) for k, v in layouts.items()},
-              'pca share', np.round(e['share'][:3].sum(), 3), 'participation', round(e['participation'], 1))
+            key=key, title=title, run=run, n_layers=len(a), nets=attrs, layers=layers, readings=readings(theta, attrs, layers),
+            geoms=geoms, compare=compare, **{k: v for k, v in prim.items() if k != 'theta'}))
+        print(key, len(a), {k: (v['spearman'], v['nn_overlap']) for k, v in prim['layouts'].items()},
+              'pca share', np.round(sum(prim['pca']['share'][:3]), 3), 'participation', prim['pca']['participation'])
+        print(key, 'vs primary', {k: (v['spearman'], v['nn_overlap']) for k, v in compare['geoms'].items()})
     (ROOT / 'results' / 'embed.json').write_text(json.dumps(result, separators=(',', ':')))
 
 

@@ -29,3 +29,45 @@ OPENBLAS_NUM_THREADS=1 uv run python analyse2.py data --checks --out results/s2-
 ```
 
 Once the small files and pooled tie cache (`data/pre_ties.json`) exist, the analyses also run offline without `--with modal`, `--fetch-pooled-ties` or `--audit-walks`. Only the optional real-walk checks are omitted in that case. Fetch the headline run again before recomputing its result if it had unfinished Procrustes parts at the previous fetch.
+
+# Stage 3 results (`lm/`)
+
+One file per roster: `tok-prose-a`, `tok-prose-b`, `tok-code-a`, `tok-code-b` (candidate-token probe on one document each) and
+`doc-prose`, `doc-code` (document probe). A point is a reading (model `m`, site `l`, position `t`), at index
+`m*S*T + l*T + t` with `t` zero-based; models in the order of `nets`; site 0 is the embedding. Angles are in radians.
+
+| Key | Content |
+|---|---|
+| `roster`, `kind`, `type`, `T`, `N`, `S`, `nets`, `models`, `run` | What was run: probe kind (`tok` / `doc`), text type, positions, probe size, sites, model names, Modal run id. |
+| `checks` | Producer checks: own-token and site-0 reconstruction errors, largest angle among site-0 positions, off-target point count. |
+| `geoms` | The geometries: walks with 15, 50 (primary, `ea50`) and 150 neighbours, `cka` (linear CKA of centred, unit-length activations), `cka_raw` (linear CKA of centred activations). |
+| `off_target`, `dup_share`, `collapsed` | Per reading `[m][l][t]`: more than 5% duplicate probe inputs; the duplicate share; per `[m][l]`, whether all positions coincide (site 0 of the token probe). |
+| `grids[geom]` | `layer_step[m][l][t]` (site `l` to `l+1`), `token_step[m][l][t]` (position `t` to `t+1`), `step_cos`, `cross[l][t]` (the two models at the same cell), `cross_perm` (exact permutation reference, walks only), `cross_ratio` (cross over the mean adjacent layer step), `near_site` / `near_angle` (nearest reading of the other model at the same position), and `summary` (medians over on-target readings, Kendall `tau` of depth correspondence, offsets against chance). |
+| `compare[geom]` | Against the primary walk: `spearman` per kind of pair (same site other position, same position other site, other model), `nn_overlap[m][l][t]` (share of the 10 nearest readings in common) and its mean. |
+| `scatter` | A sample of pairs per kind with their angle under every geometry. |
+| `local` | Token rosters: the position-specific probe check (top-ranked 128 candidates per position against random subsets and the fixed pool). |
+| `view[geom]` | For `ea50`, `cka`, `cka_raw`: 2-D and 3-D layouts (`pca`, `mds`, `umap`) with their fidelity (`rho` Spearman of distances, `nn` share of 10 nearest kept), and `participation` (effective dimensions of the angle matrix's spectrum). |
+| `mean_step` | Step of the probe-mean activation over the probe's spread, per layer step and token step (what centring removes). |
+| `text`, `pieces`, `doc_rank`, `coverage`, `n_own`, `worst_rank`, `probe_sample` | Token rosters: the document, its token strings, the rank and probability mass of the candidate pool per position. |
+
+`lm/<roster>.<geom>.u8` (git-ignored here; the published copies are in `docs/data/lm/`) is the strict upper triangle of the full
+angle matrix in `numpy.triu_indices(n, 1)` order, one byte per pair: angle = byte / 255 * pi / 2.
+
+```sh
+uv run --with modal python modal_lm.py fetch lm-20261214-131136 data/
+for r in tok-prose-a tok-prose-b tok-code-a tok-code-b doc-prose doc-code; do
+  uv run --group embed python analyse_lm.py data/lm-$r-lm-20261214-131136
+done
+```
+
+`lm/long_inputs.json`: per document set and model, `top1` (per layer, the median over positions of the share of the summed squared
+length of the centred activations held by the single longest probe input), `mid` (the median of that share over layers 2 to 15 and
+all positions), `even` (1/N), and for token probes `piece` (the candidate most often the longest in those layers) with `piece_share`.
+Regenerate from the per-input lengths on the results volume:
+
+```sh
+for n in pythia-1b olmo-1b; do for r in tok-prose-a tok-prose-b tok-code-a tok-code-b doc-prose doc-code; do
+  modal volume get crw-layerspace-results /lm/lm-20261214-131136/embed/$n/$r/meta.npz meta/$n.$r.npz; done; done
+uv run python analyse_lm.py --long-inputs meta
+```
+

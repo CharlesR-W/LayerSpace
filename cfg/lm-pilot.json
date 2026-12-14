@@ -1,0 +1,6 @@
+{"T": 4, "N": 1024, "seed": 0,
+ "rosters": ["tok-prose-a", "doc-code"],
+ "models": {"pythia-1b": "EleutherAI/pythia-1b", "olmo-1b": "allenai/OLMo-1B-0724-hf"},
+ "variants": {"primary": ["ea50", 1], "perp-15": ["ea15", 1], "perp-150": ["ea150", 1]},
+ "baselines": ["cka", "cka_raw"],
+ "local": {"m": 128, "rule": "ea13", "random": 2}}

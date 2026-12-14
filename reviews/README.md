@@ -35,3 +35,24 @@ secondary readout (the spec labels it secondary and roster-dependent).
 - Round 2: 1 material (the endpoint must be looked up by name so a sensitivity analysis cannot silently replace
   it), 4 minor. All taken with the reviewer's own fixes; not sent for a third read. The Stage 2 matrices were
   already computing during both rounds; the reviewer confirmed its points change summaries, not matrices.
+
+## 2026-12-14: Stage 3 (language models over sites and token positions), one round, GPT-6.2 Sol
+
+Sent `SPEC_LM.md` revision 1 and `modal_lm.py` before any run. Verdict: needs revision, not redesign. Six
+findings, all taken in revision 2:
+
+- The start token was one shared id, but `<|endoftext|>` is id 0 in Pythia and 50279 in OLMo (id 0 in OLMo is
+  another token). Each model now prepends its own.
+- The pooled token probe is a document-conditioned, uniformly weighted pool, not either model's next-token
+  distribution at a position; it is now described as such, its probability coverage is reported per position, and a
+  position-specific subset is compared with random subsets of the same size (quantity 7).
+- Centring and row normalisation remove the probe-mean shift and the activation scale from both the walk and the
+  unit-length CKA; a conventional raw-activation CKA (`cka_raw`) and a mean-shift companion were added.
+- Site 0 of the token probe is 64 coincident points; they are collapsed to one state before nearest-point searches
+  and layouts, and a neighbour that is a site-0 state has no position.
+- A 2-D or 3-D sheet cannot show that the depth step and the token step are different directions; the cosine
+  between the two step chords is measured in the full space instead.
+- Document-probe points with many duplicate rows (shared prefixes) are flagged off target rather than read.
+
+Also taken: walks are not stored (27 GB per roster otherwise) and the pilot runs at full probe size. Revision 2 was
+not sent for a second read (projected spend under $10).

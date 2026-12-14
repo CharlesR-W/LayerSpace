@@ -38,7 +38,8 @@ VOLS = {OUT: vol, IN: src}
 def _src(cfg, net):
     """(directory, gram file) of one network: cfg 'probes' and 'gram_files' may override per network."""
     probe = cfg.get('probes', {}).get(net, cfg['probe'])
-    return Path(IN) / 'embed' / net / probe, cfg.get('gram_files', {}).get(net, 'gram.npy')
+    root = Path(cfg['src_root']) if cfg.get('src_root') else Path(IN) / 'embed'      # Stage 3 Grams live on the results volume
+    return root / net / probe, cfg.get('gram_files', {}).get(net, 'gram.npy')
 
 
 def _sizes(root, nets):
@@ -75,6 +76,8 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
     from layerspace import space
     assert torch.cuda.is_available()
     t0 = time.time()
+    vol.reload()
+    store = cfg.get('store_walks', True)          # False: per-layer statistics only; the space stage rebuilds each walk
     d, gfile = _src(cfg, net)
     assert (d / 'DONE').exists(), f'{d} has no DONE'
     gram = np.load(d / gfile, mmap_mode='r')
@@ -91,7 +94,7 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
     out = Path(OUT) / run_id / 'walks' / net
     out.mkdir(parents=True, exist_ok=True)
     m = n if idx is None else len(idx)
-    Ps = {r: np.zeros((S, m, m), np.float32) for r in rules}
+    Ps = {r: np.zeros((S, m, m), np.float32) for r in rules} if store else {}
     want_g = 'procrustes' in cfg.get('fid', []) or 'procrustes_r' in cfg.get('baselines', [])
     sqrtG = np.zeros((S, m, m), np.float32) if want_g else None
     knn = np.zeros((S, m, 15), np.int16)
@@ -118,7 +121,8 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
             P, info = space.walk(C, r)
             assert info['finite'] and info['min'] >= 0 and info['row_err'] < 1e-8, (net, l, r, info)
             assert float((P - P.T).abs().max()) < 1e-12 and float(P.diagonal().abs().max()) == 0
-            Ps[r][l] = P.float().cpu().numpy()
+            if store:
+                Ps[r][l] = P.float().cpu().numpy()
             info['frob'] = float(P.norm())
             Q, have = P, 1
             for p in sorted(powers):
@@ -141,7 +145,7 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
             lay['G'] = dict(trace=tr, negative_mass=neg)
         tg += time.time() - t1
         stats['layers'].append(lay)
-    for r in rules:
+    for r in Ps:
         np.save(out / f'P_{r}.npy', Ps[r])
     if sqrtG is not None:
         np.save(out / 'sqrtG.npy', sqrtG)
@@ -155,25 +159,30 @@ def walks(run_id: str, net: str, cfg: dict) -> dict:
     return dict(net=net, n_sites=S, **stats['timing'])
 
 
-def _layer_grams(cfg, net, device):
-    """The cosine Grams of one network's sites as this run sees them (re-centred on the half for a half run)."""
+def _layer_grams(cfg, net, device, with_norms=False):
+    """The cosine Grams of one network's sites as this run sees them (re-centred on the half for a half run).
+    with_norms (full probe only): yields (C, centred norms), so that D C D is the Gram of the centred activations."""
     import numpy as np
     import torch
     from layerspace import space
     d, gfile = _src(cfg, net)
     gram = np.load(d / gfile, mmap_mode='r')
     idx = _idx(cfg, gram.shape[1])
-    norms = np.load(d / 'meta.npz')[cfg.get('norm_keys', {}).get(net, 'norms')] if idx is not None else None
+    assert not (with_norms and idx is not None), 'raw-activation CKA is defined on the full probe only'
+    norms = np.load(d / 'meta.npz')[cfg.get('norm_keys', {}).get(net, 'norms')] if idx is not None or with_norms else None
     for l in range(gram.shape[0]):
         C = torch.from_numpy(np.ascontiguousarray(gram[l])).to(device).double()
         if idx is not None:
             C = space.half_gram(C, torch.from_numpy(norms[l]).to(device), torch.from_numpy(idx).to(device))
-        yield C
+        yield (C, torch.from_numpy(norms[l]).to(device).double()) if with_norms else C
 
 
 @app.function(image=IMAGE, gpu=GPU, cpu=4, memory=49152, timeout=2 * 3600, volumes=VOLS, max_containers=16)
 def space_unit(run_id: str, name: str, cfg: dict) -> dict:
-    """One layer-by-layer matrix.  name: a variant, or 'cka', 'knnov', 'bures_r', 'procrustes_r'."""
+    """One layer-by-layer matrix.  name: a variant, or 'cka', 'cka_raw', 'knnov', 'bures_r', 'procrustes_r'.
+
+    'cka' is linear CKA of the centred, row-normalised activations (the cosine Gram, doubly centred); 'cka_raw' is
+    conventional linear CKA of the centred activations (their Gram D C D, D the centred norms)."""
     import numpy as np
     import torch
     from layerspace import space
@@ -209,6 +218,11 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
                 for C in _layer_grams(cfg, net, 'cuda'):
                     G = space.centre(C)
                     yield (G / G.norm()).flatten().float()
+        elif name == 'cka_raw':
+            def rows(net):
+                for C, d in _layer_grams(cfg, net, 'cuda', with_norms=True):
+                    G = d[:, None] * C * d[None, :]                  # Gram of the centred activations: already doubly centred
+                    yield (G / G.norm()).flatten().float()
         elif name == 'knnov':
             def rows(net):
                 K = np.load(root / 'walks' / net / 'knn.npy').astype(np.int64)
@@ -220,9 +234,11 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
             rule, power = cfg['variants'][name]
 
             def rows(net):
-                Pn = np.load(root / 'walks' / net / f'P_{rule}.npy')
-                for l in range(len(Pn)):
-                    Q = torch.from_numpy(Pn[l]).cuda().double()
+                f = root / 'walks' / net / f'P_{rule}.npy'
+                Pn = np.load(f) if f.exists() else None             # cfg store_walks false: rebuild from the Grams
+                src = range(len(Pn)) if Pn is not None else _layer_grams(cfg, net, 'cuda')
+                for x in src:
+                    Q = torch.from_numpy(Pn[x]).cuda().double() if Pn is not None else space.walk(x, rule)[0]
                     have = 1
                     while have < int(power):
                         Q, have = Q @ Q, have * 2

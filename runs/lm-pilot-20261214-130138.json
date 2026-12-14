@@ -1,0 +1,11 @@
+{
+ "run_id": "lm-pilot-20261214-130138",
+ "call_id": "fc-01M9V62E448EGWP0N2VF0WFK4M",
+ "cfg": "cfg/lm-pilot.json",
+ "launched": "Mon Dec 14 13:06:52 2026",
+ "gpu": "A10G",
+ "runs": {
+  "tok-prose-a": "lm-tok-prose-a-lm-pilot-20261214-130138",
+  "doc-code": "lm-doc-code-lm-pilot-20261214-130138"
+ }
+}

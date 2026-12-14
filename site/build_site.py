@@ -1460,6 +1460,10 @@ and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one
 <p>ResNets, ConvNeXts and ViTs trained with labels, DINO, SwAV, VICReg, MAE, DINOv2/v3 or CLIP, and two untrained controls; 399 layers at 224 px.</p>
 <p><b>Result.</b> Each trained network's nearest network shares its architecture type ({N['s2.nn.arch']} of {N['s2.nn.n']}) and almost always its training
 signal; untrained networks are far from all; the site rule moves the picture more than the probe.</p><span class="go">Open Stage 2 →</span></a>
+<a class="card span" href="lm.html"><div class="kicker">Stage 3 · two language models · exploratory{'' if globals().get('LM_FULL') else ' · pilot data'}</div>
+<h3>Pythia-1B and OLMo-1B over depth and token position</h3>
+<p>Every layer at every position of a document becomes a point, so each model sweeps a sheet. A viewer follows one layer along the document or one
+position through depth, and puts the local walk beside CKA (global).</p><span class="go">Open Stage 3 →</span></a>
 </div>''')
     return pg
 
@@ -1468,7 +1472,11 @@ signal; untrained networks are far from all; the site rule moves the picture mor
 
 EMBED_SHORT = {'s1-c10': 'Stage 1 · CIFAR-10', 's2-inval': 'Stage 2 · ImageNet', 's2-c10up': 'Stage 2 · CIFAR-10 at 224 px', 'joint': 'Joint · 46 networks'}
 EMBED_LAYOUTS = [('mds', 'stress MDS'), ('umap', 'UMAP'), ('pca', 'PCA'), ('dmap', 'diffusion map')]
-_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true">{}</svg>'
+# the geometries a layer map can be drawn in, local to global: key -> (button label, name in text)
+EMBED_GEOMS = {'ea30': ('walk, 30', 'walk (30 neighbours)'), 'ea100': ('walk, 100', 'walk (100 neighbours)'),
+               'ea300': ('walk, 300', 'walk (300 neighbours)'), 'cka': ('unit-length CKA', 'unit-length CKA'),
+               'cka_raw': ('raw-activation CKA', 'raw-activation CKA')}
+_SVG ='<svg viewBox="0 0 16 16" aria-hidden="true">{}</svg>'
 _STROKE = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"'
 # the view bar under the layer map: two groups (playback; view options), none of which changes a score
 EMBED_VIEWBAR = (
@@ -1488,21 +1496,41 @@ EMBED_VIEWBAR = (
     '</div></div>')
 
 
+def embed_geom(G):
+    """The fields of a roster that depend on the geometry (layouts, principal components, true nearest layers)."""
+    return dict(layouts={k: dict(xyz=r(v['xyz'], 3), rho=v['spearman'], nn=v['nn_overlap'], per=v['nn_per_layer']) for k, v in G['layouts'].items()},
+                pca=dict(coords=r(G['pca']['coords'], 4), share=G['pca']['share'], part=G['pca']['participation'],
+                         rho10=G['pca']['spearman10'], nn10=G['pca']['nn_overlap10'], subsets=G['pca']['subsets']),
+                nb=[x['idx'] for x in G['neighbours']], nbt=[r(x['theta'], 3) for x in G['neighbours']])
+
+
+def embed_compare(R):
+    """Each geometry against the primary walk: stored rank correlations, 10-nearest overlaps and a sample of layer pairs."""
+    C = R['compare']
+    assert C['strata'] == ['all pairs', 'same network', 'other network'], C['strata']
+    S = C['scatter']
+    return dict(primary=C['primary'], rho={k: v['spearman'] for k, v in C['geoms'].items()}, nn={k: v['nn_overlap'] for k, v in C['geoms'].items()},
+                per={k: v['nn_per_layer'] for k, v in C['geoms'].items()},
+                pairs=dict(i=S['i'], j=S['j'], same=[int(bool(x)) for x in S['same_net']], th={k: r(v, 3) for k, v in S['theta'].items()}))
+
+
 def embed_payload(E):
-    """The viewer's data: one compact record per roster, from results/embed.json (rounded for the page)."""
+    """The viewer's data: one compact record per roster, from results/embed.json (rounded for the page).  The primary
+    geometry's fields sit at the top level of a roster (as before geometries were added); `geoms` lists every geometry
+    local to global and carries the fields of the others."""
     out = []
     for R in E['rosters']:
         nets = [x['net'] for x in R['nets']]
-        out.append(dict(
+        prim = [G for G in R['geoms'] if G['primary']]
+        assert len(prim) == 1 and prim[0]['key'] == R['compare']['primary'], R['key']
+        geoms = [dict(key=G['key'], btn=EMBED_GEOMS[G['key']][0], name=EMBED_GEOMS[G['key']][1], family=G['family'], primary=bool(G['primary']),
+                      **({} if G['primary'] else embed_geom(G))) for G in R['geoms']]
+        out.append(dict(geoms=geoms, cmp=embed_compare(R),
             key=R['key'], title=R['title'], short=EMBED_SHORT[R['key']], n=R['n_layers'],
             nets=[dict(net=x['net'], family=x['family'], arch=x['arch'], signal=x['signal'], recipe=x['recipe'], stage=x['stage'],
                        n=sum(1 for l in R['layers'] if l['net'] == x['net'])) for x in R['nets']],
             ni=[nets.index(l['net']) for l in R['layers']], site=[l['site'] for l in R['layers']], idx=[l['index'] for l in R['layers']],
-            depth=[round(l['depth'], 3) for l in R['layers']], readout=[int(bool(l['readout'])) for l in R['layers']],
-            layouts={k: dict(xyz=r(v['xyz'], 3), rho=v['spearman'], nn=v['nn_overlap'], per=v['nn_per_layer']) for k, v in R['layouts'].items()},
-            pca=dict(coords=r(R['pca']['coords'], 4), share=R['pca']['share'], part=R['pca']['participation'],
-                     rho10=R['pca']['spearman10'], nn10=R['pca']['nn_overlap10'], subsets=R['pca']['subsets']),
-            nb=[x['idx'] for x in R['neighbours']], nbt=[r(x['theta'], 3) for x in R['neighbours']]))
+            depth=[round(l['depth'], 3) for l in R['layers']], readout=[int(bool(l['readout'])) for l in R['layers']], **embed_geom(R)))
     return dict(k=E['k_nn'], rosters=out)
 
 
@@ -1561,13 +1589,31 @@ def embedding():
     put('emb.nun', rd['n_untrained'], 'int')
     put('emb.npairs', inv['n_layers'] * (inv['n_layers'] - 1) / 2, 'int')
     n_tr_nets = sum(x['signal'] != 'none' for x in inv['nets'])
+    # local against global: each geometry set against the primary walk, over every roster (all vision networks)
+    cka_rho = [R['compare']['geoms'][k]['spearman'][0] for R in E['rosters'] for k in ('cka', 'cka_raw')]
+    cka_nn = [R['compare']['geoms'][k]['nn_overlap'] for R in E['rosters'] for k in ('cka', 'cka_raw')]
+    walk_alt = [v for R in E['rosters'] for k, v in R['compare']['geoms'].items() if k.startswith('ea')]
+    assert walk_alt and all({'cka', 'cka_raw'} <= set(R['compare']['geoms']) for R in E['rosters'])
+    put('emb.cka.rho.lo', min(cka_rho), 'f2')
+    put('emb.cka.rho.hi', max(cka_rho), 'f2')
+    put('emb.cka.nn.lo', min(cka_nn), 'pct')
+    put('emb.cka.nn.hi', max(cka_nn), 'pct')
+    put('emb.cka.swap.lo', 1 - max(cka_nn), 'pct')
+    put('emb.cka.swap.hi', 1 - min(cka_nn), 'pct')
+    put('emb.walk.rho.lo', min(v['spearman'][0] for v in walk_alt), 'f3')
+    put('emb.walk.nn.lo', min(v['nn_overlap'] for v in walk_alt), 'pct')
+    put('emb.walk.nn.hi', max(v['nn_overlap'] for v in walk_alt), 'pct')
+    walk_k = ' or '.join(sorted({k[2:] for R in E['rosters'] for k in R['compare']['geoms'] if k.startswith('ea')}, key=int))
+    walk_ro = ', '.join(EMBED_SHORT[R['key']] for R in E['rosters'] if any(k.startswith('ea') for k in R['compare']['geoms']))
+    assert E['rosters'][0]['compare']['primary'] == 'ea100'
 
     pg = Page('experiments/embedding.html', 'LayerSpace: layer map', 'map',
               'Every layer of every LayerSpace network as a point in 2-D or 3-D, by PCA, stress MDS, UMAP or a diffusion map, each scored against the full-space angles.')
     pg.add('''<div class="kicker">Viewer · Stage 1, Stage 2 and both together</div><h1>The layer map</h1>
 <p class="lede">Each point is one layer of one network, and each line follows one network from its first site to its output. The layers
 span far more than three dimensions, so no picture keeps every distance: the box with the figure scores what this one keeps, and clicking a
-layer shows which of its true neighbours the picture moved away.</p>''')
+layer shows which of its true neighbours the picture moved away. The <i>Geometry</i> row redraws the map from CKA instead of the walk, alone or
+side by side with it (<a href="#local-global">local against global</a>).</p>''')
 
     ctl1 = controls_html([
         dict(name='roster', label='Networks', kind='select', default='s2-inval', options=[(R['key'], EMBED_SHORT[R['key']]) for R in E['rosters']]),
@@ -1575,29 +1621,75 @@ layer shows which of its true neighbours the picture moved away.</p>''')
         dict(name='dims', label='View', default='3', options=[('3', '3-D'), ('2', '2-D')]),
         dict(name='colour', label='Colour', kind='select', default='depth', options=[
             ('depth', 'relative depth'), ('arch', 'convnet or ViT'), ('signal', 'training signal'), ('family', 'architecture family'),
-            ('trust', 'neighbours kept (trust)')])])
-    pcs = [(str(k), f'PC {k}') for k in range(1, 11)]
+            ('trust', 'neighbours kept (trust)'), ('shared', 'nearest layers shared by the two geometries')])])
+    gorder = [k for k in EMBED_GEOMS if any(G['key'] == k for R in E['rosters'] for G in R['geoms'])]
+    ctl3 = controls_html([
+        dict(name='geom', label='Geometry (local → global)', default='ea100', options=[(k, EMBED_GEOMS[k][0]) for k in gorder]),
+        dict(name='cmp', label='Compare with', default='cka_raw', options=[(k, EMBED_GEOMS[k][0]) for k in gorder if k != 'ea100']),
+        dict(name='panels', label='Panels', default='one', options=[('one', 'one map'), ('two', 'side by side')])]).replace('class="controls"', 'class="controls geobar"', 1)
+    pcs =[(str(k), f'PC {k}') for k in range(1, 11)]
     ctl2 = controls_html([dict(name='pcx', label='PCA axes: x', kind='select', default='1', options=pcs),
                           dict(name='pcy', label='y', kind='select', default='2', options=pcs),
                           dict(name='pcz', label='z', kind='select', default='3', options=pcs)]).replace('class="controls"', 'class="controls pcbar"', 1)
     pg.nfig += 1
     pg.data['embed'] = embed_payload(E)
     pg.add(f'''<figure class="fig wide" id="fig-embed" data-fig="embed"><div class="ftitle"><span class="fnum">Figure {pg.nfig}.</span>Every layer as a
-point, one line per network from its first site to its readout</div><p class="fsub embsub"></p>{ctl1}{ctl2}
-<div class="embwrap"><div class="embmain"><div class="plot embplot" role="img" aria-label="Layers of all networks as points in two or three dimensions"></div>
+point, one line per network from its first site to its readout</div><p class="fsub embsub"></p>{ctl1}{ctl3}{ctl2}
+<div class="embwrap"><div class="embmain"><div class="embpanels"><div class="embpane"><div class="embptitle"></div>
+<div class="plot embplot" role="img" aria-label="Layers of all networks as points in two or three dimensions"></div></div>
+<div class="embpane p2" hidden><div class="embptitle"></div><div class="embplot embplot2" role="img" aria-label="The same layers drawn from the compared geometry"></div></div></div>
 {EMBED_VIEWBAR}</div>
-<aside class="embside" aria-live="polite"><div class="embfid"></div><div class="embscree"></div><div class="embsel"></div></aside></div>
+<aside class="embside" aria-live="polite"><div class="embfid"></div><div class="embscree"></div><div class="embsel"></div><div class="embcmp"></div></aside></div>
 <div class="emblegend"></div>
 <figcaption>Each point is one layer, placed by the layout named above the plot, and lines join each network's sites in forward order, pale at the
 first site and in full colour at the readout. The box beside the plot scores this picture against the true angles; click a layer to list its 10
 truly nearest layers and draw links to them, grey where the picture also places them among its 10 nearest and red where it moves them further
 away. The non-linear layouts are rotated onto the PCA axes so that switching layouts animates, and every picture is scaled to unit
 root-mean-square radius, so only PCA axes have a meaning (the other layouts carry no axis numbers). <i>Walk through depth</i>, <i>Hide
-untrained</i> and <i>Rotate</i> change only what is drawn: every score is for the whole picture.</figcaption></figure>''')
+untrained</i> and <i>Rotate</i> change only what is drawn: every score is for the whole picture.
+<i>Geometry</i> chooses the angles the map is built from, ordered from local to global: the walk with each probe image keeping its 30, 100 or
+300 nearest images (30 and 300 for {walk_ro} only), then CKA of unit-length and of raw activations. <i>Compare with</i> sets the second geometry for <i>side by side</i>, for
+the <i>nearest layers shared</i> colouring (red: few of a layer's 10 nearest layers are the same in both, blue: all are) and for the scatter in
+the side box. Side by side, both maps use the same layout and colours, hovering a layer rings it in the other map, the 3-D views turn together,
+and a clicked layer is linked in each map to its 10 nearest layers in that map's geometry: grey where both geometries agree, red where only
+that one has it.</figcaption></figure>''')
     pg.add(r'''<div class="eq">$$z_A = \sqrt{P_A / N}\,, \qquad \theta(A,B) = \arccos\,\langle z_A, z_B\rangle$$
 <div class="where">A point stands for a layer \(A\), one (network, site) pair, and its unit vector \(z_A\), built from the layer's walk \(P_A\) on
 \(N = 2000\) shared probe images (<a href="../method.html">Method</a>). The angle \(\theta\) between two layer vectors, in radians, is the true
 distance: every fidelity number on this page compares a picture against it.</div></div>''')
+
+    rows_lg, groups_lg = [], []
+    for R in E['rosters']:
+        groups_lg.append(len(rows_lg))
+        rows_lg.append([f"{EMBED_SHORT[R['key']]} ({R['n_layers']} layers)"])
+        for G in R['geoms']:
+            if G['primary']:
+                continue
+            v = R['compare']['geoms'][G['key']]
+            rows_lg.append([EMBED_GEOMS[G['key']][1], *[f'{x:.3f}' for x in v['spearman']], f"{100 * v['nn_overlap']:.0f}%"])
+    pg.add(f'''<h2 id="local-global">Local against global: CKA agrees with the walk on which layers are far apart, less on which are nearest</h2>
+<p class="measure"><b>Over all four rosters, CKA orders layer pairs almost as the walk does (Spearman {N['emb.cka.rho.lo']} to
+{N['emb.cka.rho.hi']} over all layer pairs) but replaces {N['emb.cka.swap.lo']} to {N['emb.cka.swap.hi']} of each layer's 10 nearest layers.</b>
+For scale, the walk itself with {walk_k} neighbours instead of 100 keeps {N['emb.walk.nn.lo']} to {N['emb.walk.nn.hi']} of them
+({walk_ro}).</p>
+<p class="measure">Both start from the same table: how similar each pair of probe images is inside one layer. The walk keeps only each
+image's 100 or so nearest images and compares layers by where those short steps lead, which is local structure. CKA compares the whole table at
+once, and its sum over all image pairs is dominated by the large-scale arrangement, which groups of images lie far apart: global structure.
+The same comparison for two language models, over layers and token positions, is in <a href="lm.html">Stage 3</a>.</p>''')
+    pg.add(r'''<div class="eq">$$\mathrm{CKA}(A,B) = \frac{\langle \tilde K_A, \tilde K_B\rangle}{\|\tilde K_A\|\,\|\tilde K_B\|}\,, \qquad
+\theta_{\mathrm{CKA}}(A,B) = \arccos\,\mathrm{CKA}(A,B)$$
+<div class="where">\(\tilde K_A = H K_A H\) is layer \(A\)'s Gram matrix over the \(N\) probe images, centred (\(H\) the centring matrix), and the
+inner product sums over all \(N^2\) entries. <i>Raw-activation CKA</i> is the usual linear CKA of the centred activations; <i>unit-length
+CKA</i> first scales each image's centred activation to length 1, so its Gram is the cosine table the walk is built from, without the
+neighbour graph.</div></div>''')
+    pg.add('<p class="measure"><button type="button" class="sbs-go">Show the walk and raw-activation CKA side by side</button> The scatter in '
+           "the map's side box puts every sampled layer pair at its angle in the two geometries.</p>"
+           + '<details class="measure fine"><summary>Each roster and geometry against the walk (100 neighbours)</summary>'
+           + table(['Geometry', 'Spearman, all pairs', 'same network', 'other network', '10 nearest shared'], rows_lg, num_cols=(1, 2, 3, 4),
+                   group_rows=tuple(groups_lg))
+           + '<p>Spearman: rank correlation of the layer-pair angles with the walk with 100 neighbours, over all layer pairs, pairs within one '
+             "network, and pairs between networks. 10 nearest shared: the share of each layer's 10 nearest layers that the two geometries have "
+             'in common, averaged over layers.</p></details>')
 
     pg.add(f'''<h2>Four ways to draw the same space</h2><p class="measure">All four layouts start from the same full-space angles. The numbers are for
 the Stage 2 ImageNet roster in 3-D, with 2-D in brackets. <i>Distance ranks</i> is the Spearman correlation between distance in the picture and
@@ -1702,7 +1794,8 @@ def main():
     for f in ('site.css', 'figs.js'):
         shutil.copy(STATIC / f, DOCS / 'assets' / f)
     (DOCS / '.nojekyll').write_text('')
-    pages = [stage1(), stage2(), embedding()]
+    import lm_page   # Stage 3 page and its viewer data (site/lm_page.py); gets this module so NUM is shared
+    pages = [stage1(), stage2(), embedding(), lm_page.page(sys.modules[__name__])]
     pages = [overview(), method(), experiments_index()] + pages
     for p in pages:
         p.write()
