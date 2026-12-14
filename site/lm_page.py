@@ -182,7 +182,7 @@ def page(B):
     cov = {k: dict(lab=label(k), pieces=J['pieces'], cov={NETS[n]: v['mass'] for n, v in J['coverage'].items()},
                    rank={NETS[n]: v for n, v in J['doc_rank'].items()}) for k, J in rs.items() if J['kind'] == 'tok'}
 
-    pg = B.Page('experiments/lm.html', 'LayerSpace: two language models over depth and position', 'experiments',
+    pg = B.Page('experiments/lm.html', 'LayerSpace: two language models over depth and position', 'lm',
                 'Pythia-1B and OLMo-1B read at every layer and every token position of a document, each reading a point in one space; '
                 'the sheet map shows both axes at once, under the local walk and under CKA.')
     orig_render = pg.render
@@ -194,7 +194,7 @@ def page(B):
         return text_full if full else f'<span class="pending-claim">{text_pilot}</span>'
 
     # ------------------------------------------------------------------ head
-    pg.add(f'''<div class="kicker"><a href="index.html">Experiments</a> · Stage 3 · two language models · exploratory</div>
+    pg.add(f'''<div class="kicker">Viewer · language models · exploratory</div>
 <h1>Does a language model change more from layer to layer, or from token to token?</h1>
 <p class="lede">We read Pythia-1B and OLMo-1B at each of their {N['lm.S']} layers and at each of the first {N['lm.T']} token positions of a
 document. Each reading becomes one point, so each model sweeps a sheet: depth runs one way, the document the other. We draw the two sheets in

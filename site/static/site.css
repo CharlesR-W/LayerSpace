@@ -399,3 +399,9 @@ body.emb-lock { overflow: hidden; }
   .brand { font-size: 13.5px; }
   .eq mjx-container[display="true"] { font-size: 90% !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 }
+
+/* five tabs: below 760 px the tab row moves under the brand and wraps instead of scrolling out of sight */
+@media (max-width: 760px) {
+  .topbar .in { height: auto; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; row-gap: 2px; }
+  .topbar nav { flex-wrap: wrap; overflow: visible; flex-basis: 100%; }
+}

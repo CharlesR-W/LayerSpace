@@ -124,7 +124,8 @@ class Page:
         pre = self.pre
         nav = ''.join(f'<a href="{pre}{href}"{" class=active" if key == self.active else ""}>{lab}</a>'
                       for key, href, lab in (('overview', 'index.html', 'Overview'), ('method', 'method.html', 'Method'),
-                                             ('map', 'experiments/embedding.html', 'Layer map'),
+                                             ('map', 'experiments/embedding.html', 'Viewer (Image models)'),
+                                             ('lm', 'experiments/lm.html', 'Viewer (LLMs)'),
                                              ('experiments', 'experiments/index.html', 'Experiments')))
         data = ''.join('<script type="application/json" id="data-' + k + '">'
                        + json.dumps(v, separators=(',', ':'), allow_nan=False).replace('</', '<\\/') + '</script>\n' for k, v in self.data.items())
@@ -1319,7 +1320,7 @@ from one site to the next) and the <i>permutation reference</i> (the mean affini
         ['<a href="experiments/stage2.html">Stage 2</a>: 23 vision networks (21 pretrained, two untrained controls), ImageNet probe',
          'Do networks of different architecture, size and training pipeline pass near each other, at which depths and in the same order?',
          'Nearest-site maps between every two networks; 23 × 23 summaries; site-rule, probe and density checks; link to Stage 1', '<span class="status">finished</span>'],
-        ['<a href="experiments/embedding.html">Layer map</a>: both stages, and all 46 networks together',
+        ['<a href="experiments/embedding.html">Viewer (Image models)</a>: both stages, and all 46 networks together',
          'Where do the layers sit relative to one another, drawn in 2-D or 3-D, and how far can each picture be trusted?',
          'PCA, stress MDS, UMAP and diffusion-map layouts, each scored against full-space angles; true nearest layers on click', '<span class="status">viewer</span>']]))
     pg.add(f'''<h2>Main findings</h2><div class="findings">
@@ -1460,11 +1461,9 @@ and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one
 <p>ResNets, ConvNeXts and ViTs trained with labels, DINO, SwAV, VICReg, MAE, DINOv2/v3 or CLIP, and two untrained controls; 399 layers at 224 px.</p>
 <p><b>Result.</b> Each trained network's nearest network shares its architecture type ({N['s2.nn.arch']} of {N['s2.nn.n']}) and almost always its training
 signal; untrained networks are far from all; the site rule moves the picture more than the probe.</p><span class="go">Open Stage 2 →</span></a>
-<a class="card span" href="lm.html"><div class="kicker">Stage 3 · two language models · exploratory{'' if globals().get('LM_FULL') else ' · pilot data'}</div>
-<h3>Pythia-1B and OLMo-1B over depth and token position</h3>
-<p>Every layer at every position of a document becomes a point, so each model sweeps a sheet. A viewer follows one layer along the document or one
-position through depth, and puts the local walk beside CKA (global).</p><span class="go">Open Stage 3 →</span></a>
-</div>''')
+</div>
+<p class="measure">The language-model work (documents read by language models, over layers and token positions) has its own tab:
+<a href="lm.html">Viewer (LLMs)</a>.</p>''')
     return pg
 
 
@@ -1675,7 +1674,7 @@ For scale, the walk itself with {walk_k} neighbours instead of 100 keeps {N['emb
 <p class="measure">Both start from the same table: how similar each pair of probe images is inside one layer. The walk keeps only each
 image's 100 or so nearest images and compares layers by where those short steps lead, which is local structure. CKA compares the whole table at
 once, and its sum over all image pairs is dominated by the large-scale arrangement, which groups of images lie far apart: global structure.
-The same comparison for two language models, over layers and token positions, is in <a href="lm.html">Stage 3</a>.</p>''')
+The same comparison for two language models, over layers and token positions, is in the <a href="lm.html">viewer for language models</a>.</p>''')
     pg.add(r'''<div class="eq">$$\mathrm{CKA}(A,B) = \frac{\langle \tilde K_A, \tilde K_B\rangle}{\|\tilde K_A\|\,\|\tilde K_B\|}\,, \qquad
 \theta_{\mathrm{CKA}}(A,B) = \arccos\,\mathrm{CKA}(A,B)$$
 <div class="where">\(\tilde K_A = H K_A H\) is layer \(A\)'s Gram matrix over the \(N\) probe images, centred (\(H\) the centring matrix), and the
