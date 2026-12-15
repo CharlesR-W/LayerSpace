@@ -23,7 +23,9 @@ network, between networks), each layer's share of its 10 nearest layers kept, an
 angle in every geometry (for a scatter).
 
     uv run --group embed python analyse_embed.py
+    uv run --group embed python analyse_embed.py --angles-only  # reuse the saved layouts
 """
+import argparse
 import itertools
 import json
 import warnings
@@ -137,15 +139,57 @@ def readings(theta, attrs, layers):
     return r
 
 
+def angles(a):
+    theta = np.arccos(np.clip((a + a.T) / 2, -1, 1))
+    np.fill_diagonal(theta, 0)
+    return theta
+
+
+def export_angles():
+    """Keep exact per-network minima, since byte rounding can create ties."""
+    dest = ROOT / 'results' / 'embed'
+    dest.mkdir(exist_ok=True)
+    runs = {key: run for key, run, _, _ in ROSTERS}
+    sources = {key: name for name, key, _, _ in GEOMS}
+    for r in load_json('embed')['rosters']:
+        key, n = r['key'], r['n_layers']
+        nets = [x['net'] for x in r['nets']]
+        ids = [x['net'] for x in r['layers']]
+        sizes = [ids.count(net) for net in nets]
+        assert ids == np.repeat(nets, sizes).tolist() and max(sizes) <= 256
+        iu = np.triu_indices(n, 1)
+        for g in r['geoms']:
+            stem = f"{key}.{g['key']}"
+            with np.load(ROOT / 'data' / runs[key] / 'space' / (sources[g['key']] + '.npz'), allow_pickle=True) as z:
+                assert list(z['nets']) == nets and z['value'].shape == (n, n), stem
+                theta = angles(z['value'].astype(float))
+            nn = np.array([x['idx'] for x in g['neighbours']])
+            assert np.array_equal(knn_sets(theta, N_NEIGH), nn), stem
+            assert np.isfinite(theta).all() and theta.max() <= np.pi / 2, stem
+            data = np.rint(theta[iu] * (255 / (np.pi / 2))).astype('u1')
+            # In browser order the saved ten must be a valid nearest set, allowing byte ties.
+            packed = np.zeros((n, n), dtype='u1')
+            packed[iu] = data
+            packed += packed.T
+            near = np.take_along_axis(packed, nn, axis=1)
+            assert np.all(np.diff(near.astype(int), axis=1) >= 0), stem
+            np.fill_diagonal(packed, 255)
+            np.put_along_axis(packed, nn, 255, axis=1)
+            assert np.all(near[:, -1] <= packed.min(axis=1)), stem
+            best = np.column_stack([a.argmin(axis=1) for a in np.split(theta, np.cumsum(sizes)[:-1], axis=1)])
+            data.tofile(dest / f'{stem}.u8')
+            best.astype('u1').tofile(dest / f'{stem}.nearest.u8')
+            print(stem, n, 'layers checked')
+
+
 def embed(a, ref=None):
     """`ref`: the primary geometry's PCA coordinates.  Layouts are then rotated onto it, and each principal component
     takes the sign that agrees with the primary's component of the same rank (the axes stay this geometry's own)."""
     from sklearn.manifold import MDS
     import umap
     n = len(a)
+    theta = angles(a)
     a = (a + a.T) / 2
-    theta = np.arccos(np.clip(a, -1, 1))
-    np.fill_diagonal(theta, 0)
     H = np.eye(n) - 1 / n
     w, V = np.linalg.eigh(H @ a @ H)
     w, V = w[::-1], V[:, ::-1]
@@ -263,4 +307,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--angles-only', action='store_true', help='export viewer matrices without recomputing layouts')
+    if not parser.parse_args().angles_only:
+        main()
+    export_angles()

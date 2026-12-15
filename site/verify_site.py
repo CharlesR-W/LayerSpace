@@ -6,6 +6,7 @@ literal TeX; then re-derive a handful of the quoted numbers independently from r
 """
 from __future__ import annotations
 
+import tempfile
 import argparse
 import functools
 import http.server
@@ -58,10 +59,38 @@ EXERCISE = r'''async page => {
   const out = await page.evaluate(async () => {
     const fig = document.querySelector('#fig-embed'), el = fig.querySelector('.plot'), st = figState(fig), bad = [];
     const D = DATA.embed;
+    await el.__ready;
+    const first = D.rosters.find(x => x.key === st.roster);
+    const cells = [...fig.querySelectorAll('.embstrip button')].sort((a, b) => +a.dataset.i - b.dataset.i);
+    const pin = first.nb[el.__sel][0];
+    cells[pin].click();
+    // Compare actual cell colours with the stored neighbours' angles, allowing half a byte and JSON rounding.
+    const ramp = seq(), picked = embGeom(first, st.geom);
+    const close = (cell, theta) => [-1, 0, 1].some(offset => {
+      const b = Math.round(theta / EMB_RAD) + offset;
+      return Math.abs(b * EMB_RAD - theta) <= EMB_RAD / 2 + 0.0006 &&
+        embRgb(getComputedStyle(cell).backgroundColor).join() === embRgb(embSample(ramp, 1 - b / 255)).join();
+    });
+    const strip = {pin: el.__sel === pin && cells[pin].classList.contains('pinned') && close(cells[pin], 0),
+      nearest: picked.nb[pin].every((j, rank) => close(cells[j], picked.nbt[pin][rank])),
+      dots: first.nets.every((net, k) => {
+        const row = cells.filter((_, i) => first.ni[i] === k), dots = row.filter(x => x.classList.contains('dot'));
+        if (k === first.ni[pin]) return !dots.length;
+        return dots.length === 1 && row.every(x => embByte(picked, pin, +dots[0].dataset.i) <= embByte(picked, pin, +x.dataset.i));
+      })};
+    const preview = first.nb[pin][1];
+    cells[preview].dispatchEvent(new PointerEvent('pointerenter'));
+    await new Promise(requestAnimationFrame);
+    strip.preview = close(cells[preview], 0) && el.__sel === pin;
+    cells[preview].parentElement.dispatchEvent(new PointerEvent('pointerleave'));
+    await new Promise(requestAnimationFrame);
+    strip.restore = close(cells[pin], 0) && close(cells[preview], picked.nbt[pin][1]);
+    fig.querySelector('.embchecks').open = true;
+    await new Promise(r => setTimeout(r, 100));
     for (const R of D.rosters) for (const layout of ['mds', 'umap', 'pca', 'dmap']) for (const dims of ['3', '2']) {
       Object.assign(st, {roster: R.key, layout, dims, colour: ['arch', 'signal', 'family', 'depth', 'trust'][(R.n + layout.length + +dims) % 5]});
       if (layout === 'pca') Object.assign(st, {pcx: '2', pcy: '4', pcz: '7'});
-      syncControls(fig); draw(fig);
+      syncControls(fig); draw(fig); await el.__ready;
       if (/draw error/.test(el.textContent)) bad.push(R.key + ' ' + layout + dims);
     }
     Object.assign(st, {roster: 's2-inval', layout: 'mds', dims: '3', colour: 'trust'}); syncControls(fig); draw(fig);
@@ -113,8 +142,12 @@ EXERCISE = r'''async page => {
     const gm = {bad: [], drawn: 0, sharedErr: 0};
     for (const R of D.rosters) for (const g of R.geoms) for (const panels of ['one', 'two']) {
       Object.assign(st, {roster: R.key, geom: g.key, cmp: 'cka', panels, layout: panels === 'two' ? 'umap' : 'pca', dims: panels === 'two' ? '2' : '3', colour: 'shared'});
-      syncControls(fig); draw(fig); await new Promise(r => setTimeout(r, 30));
-      if (/draw error/.test(fig.textContent) || (panels === 'two' && !fig.querySelector('.embplot2 .main-svg'))) gm.bad.push(R.key + ' ' + g.key + ' ' + panels); else gm.drawn++;
+      syncControls(fig); draw(fig); await el.__ready; await new Promise(r => setTimeout(r, 30));
+      const maps = [...fig.querySelectorAll('.embpane:not([hidden]) .embplot')];
+      if (/draw error|Could not load angles/.test(fig.textContent) || maps.length !== (panels === 'two' ? 2 : 1) ||
+          maps.some(p => !p.querySelector('.main-svg') || Math.abs(p._fullLayout.width - p.clientWidth) > 1)) {
+        gm.bad.push(R.key + ' ' + g.key + ' ' + panels);
+      } else gm.drawn++;
     }
     for (const R of D.rosters) for (const k of Object.keys(R.cmp.per)) {
       const sh = embShared(embGeom(R, R.cmp.primary), embGeom(R, k)); gm.sharedErr = Math.max(gm.sharedErr, ...sh.map((v, i) => Math.abs(v - R.cmp.per[k][i]))); }
@@ -133,7 +166,7 @@ EXERCISE = r'''async page => {
     const twoOk = two.left === two.want && two.right === two.want && two.panel === nBoth && two.inBoth === two.want && two.ring === 1 && two.scatter && si >= 0 && nBoth < 10;
     Object.assign(st, {panels: 'one', geom: 'ea100'}); el.__sel = null; syncControls(fig); draw(fig);
     const geomOk = !gm.bad.length && gm.sharedErr < 1e-9;
-    return {bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1], agree: [a0, aMid, aEnd, moving, settledArch], agreeOk: ok(a0) && ok(aMid) && ok(aEnd) && morphOk, view, viewOk,
+    return {strip, bad, rows, per, stored: D.rosters[1].pca.subsets['0,1'][1], agree: [a0, aMid, aEnd, moving, settledArch], agreeOk: ok(a0) && ok(aMid) && ok(aEnd) && morphOk, view, viewOk,
       gm, geomOk, two, twoOk};
   });
   return JSON.stringify(out);
@@ -189,6 +222,7 @@ def browser_checks(out_dir, port):
                     ex = result_of(cli('run-code', EXERCISE))
                     cons = cli('console', 'error', check=False)
                     m = re.search(r'Errors: (\d+)', cons)
+                    print(f'embedding      strip shading and stored neighbours {ex["strip"]}')
                     print(f'embedding      exercised 32 views: draw errors {ex["bad"]}  neighbour rows {ex["rows"]}  '
                           f'PCA 1-2 neighbours kept, in browser {ex["per"]:.3f} vs stored {ex["stored"]:.3f}  console errors {m.group(1) if m else "?"}')
                     print(f'embedding      selected layer: hover, trust colour, panel and red links agree; none drawn mid-animation '
@@ -197,7 +231,7 @@ def browser_checks(out_dir, port):
                     print(f'embedding      geometries: {ex["gm"]["drawn"]} roster x geometry x panel views drawn, failures {ex["gm"]["bad"]}, '
                           f'shared-neighbour counts vs stored max error {ex["gm"]["sharedErr"]:.2g}  {ex["geomOk"]}')
                     print(f'embedding      side by side, selected layer: red links, panel count, "in both" column and hover ring agree {ex["twoOk"]} {ex["two"]}')
-                    if (ex['bad'] or ex['rows'] != 10 or abs(ex['per'] - ex['stored']) > 0.01 or (m and int(m.group(1)))
+                    if (not all(ex['strip'].values()) or ex['bad'] or ex['rows'] != 10 or abs(ex['per'] - ex['stored']) > 0.01 or (m and int(m.group(1)))
                             or not ex['agreeOk'] or not ex['viewOk'] or not ex['geomOk'] or not ex['twoOk']):
                         failures.append(('embedding interactions', ex, []))
         for name, path in (('overview-dark', 'index.html'), ('stage1-dark', 'experiments/stage1.html'), ('embedding-dark', 'experiments/embedding.html')):
@@ -276,7 +310,7 @@ def number_checks():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', type=Path, default=Path('/data/tmp/layerspace-site-shots'))
+    ap.add_argument('--out', type=Path, default=Path('/data/tmp' if Path('/data/tmp').is_dir() else tempfile.gettempdir()) / 'layerspace-site-shots')
     ap.add_argument('--port', type=int, default=8123)
     ap.add_argument('--no-browser', action='store_true')
     a = ap.parse_args()

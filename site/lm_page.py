@@ -170,6 +170,12 @@ def page(B):
                rosters={k: dict(lab=label(k), kind=J['kind'], type=J['type'], T=J['T'], n=2 * J['S'] * J['T'],
                                 off=J['checks']['off_target_points'], geoms=[x['key'] for x in J['geoms']]) for k, J in rs.items()},
                all=ROSTERS)
+    ex_t = rs.get('tok-prose-a') or (rs[tok[0]] if tok else None)
+    ex_d = rs.get('doc-prose') or (rs[doc[0]] if doc else None)
+    man['N'] = (ex_t or ex_d)['N']
+    man['ex'] = dict(tok=dict(prefix=ex_t['pieces'][:3], cands=ex_t['probe_sample'][:3]) if ex_t and 'probe_sample' in ex_t else None,
+                     doc=dict(rows=[[p.replace('Ġ', ' ').replace('Ċ', '\n') for p in r[:5]] for r in ex_d['first_tokens'][:3]], at=3)
+                     if ex_d and 'first_tokens' in ex_d else None)
     agree = {k: dict(lab=label(k), kind=J['kind'],
                      sp={g: [J['compare'][g]['spearman'][s] for s in STRATA] for g in J['compare']},
                      nn={g: J['compare'][g]['nn_overlap_mean'] for g in J['compare']}) for k, J in rs.items()}
@@ -184,7 +190,7 @@ def page(B):
 
     pg = B.Page('experiments/lm.html', 'LayerSpace: two language models over depth and position', 'lm',
                 'Pythia-1B and OLMo-1B read at every layer and every token position of a document, each reading a point in one space; '
-                'the sheet map shows both axes at once, under the local walk and under CKA.')
+                'pick one reading and see every other reading shaded by its angle to it, under the local walk and under CKA.')
     orig_render = pg.render
     pg.render = lambda: orig_render().replace('assets/figs.js" defer></script>',
                                               f'assets/figs.js" defer></script>\n<script src="{pg.pre}assets/lm.js" defer></script>', 1)
@@ -197,8 +203,8 @@ def page(B):
     pg.add(f'''<div class="kicker">Viewer · language models · exploratory</div>
 <h1>Does a language model change more from layer to layer, or from token to token?</h1>
 <p class="lede">We read Pythia-1B and OLMo-1B at each of their {N['lm.S']} layers and at each of the first {N['lm.T']} token positions of a
-document. Each reading becomes one point, so each model sweeps a sheet: depth runs one way, the document the other. We draw the two sheets in
-one space and compare how far apart readings lie under the local walk and under CKA, which is global.</p>''')
+document. Each reading becomes one point, and the distance between two readings is an angle. Pick any reading below to see how far every
+other one lies from it, under the local walk or under CKA, which is global.</p>''')
     if not full:
         pg.add(f'''<div class="box warn"><div class="label">Pilot data</div>The full run ({len(ROSTERS)} documents and document sets at {FULL_T}
 positions) has not landed. This page shows the pilot: {N['lm.nros']} rosters at {N['lm.T']} positions. Sentences in
@@ -235,8 +241,7 @@ positions) has not landed. This page shows the pilot: {N['lm.nros']} rosters at 
 <div class="probe"><div class="pl">Candidate tokens: the true prefix, then each of {N['lm.N']} tokens in turn</div>
 {''.join(f'<div class="row">{prefix}<span class="tk on">{vis(c)}</span></div>' for c in cands)}<div class="row more">… {N['lm.N']} inputs</div></div>
 <div class="sn">The model's {N['lm.N']} activations at that layer and position make one point (Method: a walk on their similarity graph).
-The second probe instead reads {N['lm.N']} different documents at the same position. Figures label a position by the document's own token there,
-the one the candidates replace.</div></div></div>''')
+Figures label a position by the document's own token there, the one the candidates replace.</div></div></div>''')
 
     pg.add(r'''<div class="eq">$$z_{m,l,t} = \sqrt{P_{m,l,t} / N}\,, \qquad \theta = \arccos\,\langle z_{m,l,t},\, z_{m',l',t'}\rangle$$
 <div class="where">A point is one reading: model \(m\), layer \(l\) (0 is the embedding), position \(t\). \(P_{m,l,t}\) is the walk on the
@@ -246,17 +251,11 @@ two readings are close when their walks are alike. Only the arrangement of the p
 invisible.</div></div>''')
 
     # ------------------------------------------------------------------ the sheet map
-    pg.add('<h2 id="map">The two sheets</h2><p class="measure">Each model is a sheet of points with lines along depth and along the document. '
-           'Pick one layer to follow it through the document, or one position to follow it through depth; switch the distance between the walk '
-           'and CKA (with or without the activations\' lengths), or put the walk beside either.</p>')
-    pg.figure('lm-map', 'Each reading of each model, in one space', (
-        'A point is one reading (model, layer, position); Pythia-1B is blue circles, OLMo-1B orange diamonds, paler towards the embedding. Thin '
-        'lines join a model\'s readings along depth (one per position) and along the document (one per layer). The picture is a layout of the '
-        'true angles; its fidelity is printed under it (distance ranks: Spearman between picture distance and angle; neighbours kept: share of '
-        'each point\'s 10 nearest points kept; effective dimensions: the participation ratio of the readings\' table of affinities, a count of the '
-        'directions they spread over). Hollow points are off target: more than 5% of their probe inputs are exact duplicates, so they are left '
-        'out of every number. The small grids below the map give the angle in radians between neighbouring readings, each geometry on its own '
-        'colour scale; point at a cell to ring its readings in the map. Click a point to draw its 10 nearest points by true angle.'), man, numbered=True)
+    pg.add('<h2 id="map">Pick a reading, see how far every other reading is from it</h2>')
+    pg.figure('lm-map', 'Every reading of both models, shaded by its angle to one reading', (
+        'A cell is one reading: a layer (up) at a position in the document (across), one grid per model. Stronger blue is a smaller angle '
+        '\\(\\theta\\) to the reading under the pointer; click to pin it (★). A blue row means the layer matters more than the position, a blue '
+        'column the reverse. Below, the same angles drawn as a map, and placed on one axis.'), man, numbered=True)
     pg.parts[-1] = pg.parts[-1].replace('<figure class="fig"', '<figure class="fig wide lmfig"', 1)
 
     # ------------------------------------------------------------------ findings

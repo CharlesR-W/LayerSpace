@@ -615,15 +615,166 @@ function embCamPush(V, P) {   // move another 3-D map's camera to the shared one
   const done = () => { P.__camBusy = P.__selfCam = false; if (P.__camAgain) { P.__camAgain = false; embCamPush(V, P); } };
   Plotly.relayout(P, {'scene.camera': embScaleCam(V.cam, V.camF || 1)}).then(done, done);
 }
-function embRingPeer(fig, from, i) {   // hovering a layer in one map rings the same layer in the other
-  const a = fig.querySelector('.embplot:not(.embplot2)'), b = fig.querySelector('.embplot2');
-  const P = from === a ? b : a;
-  if (!fig.querySelector('.embwrap').classList.contains('two') || !P.data || !P.__last) return;
-  const k = P.data.findIndex(tr => tr.name === 'peer-ring'); if (k < 0) return;
-  const p = i == null ? null : P.__last.X[i], u = {x: [p ? [p[0]] : []], y: [p ? [p[1]] : []]};
-  if (P.data[k].type === 'scatter3d') u.z = [p ? [p[2]] : []];
-  Plotly.restyle(P, u, [k]);
+const EMB_RAD = Math.PI / (2 * 255);
+function embByte(R, i, j) {
+  if (i === j) return 0;
+  if (i > j) [i, j] = [j, i];
+  return R.geo.bytes[i * (2 * R.n - i - 1) / 2 + j - i - 1];
 }
+
+function embLoad(R) {
+  const g = R.geo;
+  const read = async (suffix, length) => {
+    const file = `../data/embed/${R.key}.${g.key}.${suffix}`;
+    const response = await fetch(file);
+    if (!response.ok) throw Error(file + ' HTTP ' + response.status);
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (data.length !== length) throw Error(file + ' wrong length');
+    return data;
+  };
+  if (!g.loading) g.loading = Promise.all([read('u8', R.n * (R.n - 1) / 2), read('nearest.u8', R.n * R.nets.length)])
+    .then(([bytes, nearest]) => { Object.assign(g, {bytes, nearest}); })
+    .catch(err => { delete g.loading; throw err; });
+  return g.loading;
+}
+
+function embNetName(n) {
+  if (n.stage === 1) {
+    const recipe = {c10: 'CIFAR-10 · ModelZoo', c10x: 'CIFAR-10 · DepthEmbedding', c100: 'CIFAR-100 · fine',
+      c100c: 'CIFAR-100 · coarse', svhn: 'SVHN', anim: 'Animals', veh: 'Vehicles', in32: 'ImageNet 32 px',
+      rand: 'Shuffled labels', ae10: 'Code width 10', ae64: 'Code width 64', init: 'Untrained'};
+    return `${recipe[n.recipe] || n.recipe} · ${n.net.split('-s').pop()}`;
+  }
+  const family = n.family.replace(/^resnet/, 'ResNet-').replace(/^convnext_(.)/, (_, x) => 'ConvNeXt ' + x.toUpperCase())
+    .replace(/^vit(.)(\d+)/, (_, x, patch) => 'ViT-' + x.toUpperCase() + '/' + patch);
+  const recipe = n.recipe.split(' (')[0].replace(/^(torchvision |timm |OpenAI )/, '').replace(' 800 ep', '');
+  return n.signal === 'none' || recipe === 'ConvNeXt' ? family : family + ' · ' + recipe;
+}
+
+function embLayer(R, i) {
+  return R.nets[R.ni[i]].label + ' · ' + R.site[i].replace(/^b(\d+)$/, 'block $1');
+}
+
+// Rows are kept through previews and pins so pointer and keyboard focus stay on the chosen cell.
+function embStrips(fig, el, R, starts, shown, depthCut, palette) {
+  const rows = fig.querySelector('.embrows'), reading = fig.querySelector('.embreading');
+  const groups = new Map();
+  R.nets.forEach((n, k) => {
+    if (!shown[k]) return;
+    const group = n.stage === 1 ? 'ResNet-20 · ' + (n.signal === 'none' ? 'untrained' : n.signal) + ' · seed'
+      : n.signal === 'none' ? 'Untrained controls' : n.arch === 'vit' ? 'ViTs' : 'Convnets';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(k);
+  });
+  const key = R.key + '|' + el.__view.hideUn;
+  const untrained = 'Untrained controls';
+  if (groups.has(untrained)) {
+    const ids = groups.get(untrained);
+    groups.delete(untrained);
+    groups.set(untrained, ids);
+  }
+  if (rows.dataset.key !== key) {
+    rows.dataset.key = key;
+    rows.innerHTML = '';
+    rows.cells = [];
+    rows.names = [];
+    for (const [group, ids] of groups) {
+      const title = document.createElement('div');
+      title.className = 'embgroup'; title.textContent = group; rows.append(title);
+      for (const k of ids) {
+        const n = R.nets[k], row = document.createElement('div');
+        row.className = 'embrow';
+        const name = document.createElement('button');
+        name.type = 'button'; name.className = 'embname'; name.textContent = n.label;
+        name.title = n.recipe + ' · ' + n.net;
+        name.onpointerenter = () => el.__preview(null, k);
+        name.onpointerleave = () => el.__preview(null);
+        row.append(name); rows.names[k] = name;
+        const strip = document.createElement('div'); strip.className = 'embstrip';
+        for (let i = starts[k]; i < starts[k] + n.n; i++) {
+          const cell = document.createElement('button');
+          cell.type = 'button'; cell.dataset.i = i; cell.setAttribute('aria-label', embLayer(R, i));
+          cell.onpointerenter = e => { if (e.pointerType !== 'touch') el.__preview(i); };
+          cell.onfocus = () => { if (cell.matches(':focus-visible')) el.__preview(i); };
+          cell.onblur = () => { if (el.__tap == null) el.__preview(null); };
+          cell.onclick = e => {
+            if (e.pointerType === 'touch' && el.__tap !== i && el.__sel !== i) {
+              el.__tap = i;
+              el.__preview(i);
+            } else el.__pin(i);
+          };
+          cell.onkeydown = e => {
+            const step = {ArrowLeft: -1, ArrowRight: 1}[e.key];
+            if (step && R.ni[i + step] === k) { e.preventDefault(); rows.cells[i + step].focus(); }
+          };
+          strip.append(cell); rows.cells[i] = cell;
+        }
+        strip.onpointerleave = e => { if (e.pointerType !== 'touch') el.__preview(null); };
+        row.append(strip); rows.append(row);
+      }
+    }
+  }
+  fig.querySelector('.embcount').textContent = `${shown.filter(Boolean).length} networks · ${rows.cells.filter(Boolean).length} layers`;
+  const scale = fig.querySelector('.embscale'), ref = R.geo.reference;
+  scale.innerHTML = '<span>0 rad (same)</span><div class="embramp"></div><span>' + f2(255 * EMB_RAD) + ' rad</span>';
+  const ramp = scale.querySelector('.embramp');
+  ramp.style.background = 'linear-gradient(to left,' + seq().map(([u, col]) => col + ' ' + u * 100 + '%').join(',') + ')';
+  if (ref != null) {
+    ramp.innerHTML = `<span style="left:${100 * ref / (255 * EMB_RAD)}%">unrelated arrangements ≈ ${f2(ref)}</span>`;
+  }
+  return (i, k) => {
+    const pin = el.__sel, source = i ?? pin;
+    const confirm = reading.querySelector('.embconfirm');
+    confirm.hidden = el.__tap == null;
+    confirm.onclick = () => el.__pin(source);
+    reading.querySelectorAll('button[aria-label]').forEach((button, b) => {
+      const target = source + (b ? 1 : -1);
+      button.disabled = R.ni[target] !== R.ni[source];
+      button.onclick = () => {
+        if (el.__tap == null) el.__pin(target);
+        else { el.__tap = target; el.__preview(target); }
+      };
+    });
+    rows.names.forEach((name, j) => {
+      name.onclick = () => el.__pin(starts[j] + R.geo.nearest[pin * R.nets.length + j]);
+      name.classList.toggle('pinned', j === R.ni[pin]);
+      name.classList.toggle('preview', j === k);
+    });
+    rows.cells.forEach((cell, j) => {
+      const net = R.ni[j], best = R.geo.nearest[source * R.nets.length + net];
+      cell.style.backgroundColor = palette[embByte(R, source, j)];
+      cell.classList.toggle('dot', net !== R.ni[source] && R.idx[j] === best);
+      cell.classList.toggle('pinned', j === pin);
+      cell.classList.toggle('preview', j === i && j !== pin);
+      cell.classList.toggle('later', R.depth[j] > depthCut);
+      cell.tabIndex = R.idx[j] === best ? 0 : -1;
+    });
+    reading.querySelector('output').textContent = source === pin ? 'Pinned · ' + embLayer(R, pin) + ' · 0 rad'
+      : embLayer(R, source) + ' · ' + f2(embByte(R, source, pin) * EMB_RAD) + ' rad from ' + embLayer(R, pin);
+  };
+}
+
+// Add a temporary path and label without rebuilding the layout or recomputing the diagnostics.
+function embPreviewMap(pel, R, i, k, pin, starts, depthCut, palette) {
+  if (!pel.__last || pel.__animating) return;
+  const X = pel.__last.X, dims = X[0].length;
+  const index = name => pel.data.findIndex(tr => tr.name === name);
+  const colours = index('angle'), line = index('preview'), ring = index('peer-ring');
+  if (line < 0) return;
+  if (colours >= 0) {
+    const values = pel.data[colours].customdata.map(j => palette[embByte(R, i ?? pin, j)]);
+    Plotly.restyle(pel, {'marker.color': [values]}, [colours]);
+  }
+  const ids = k == null ? [] : Array.from({length: R.nets[k].n}, (_, j) => starts[k] + j).filter(j => R.depth[j] <= depthCut);
+  const focus = i == null || R.depth[i] > depthCut ? [] : [i];
+  const update = {};
+  ['x', 'y', 'z'].slice(0, dims).forEach((axis, a) => { update[axis] = [ids, focus].map(js => js.map(j => X[j][a])); });
+  const end = ids.at(-1);
+  update.text = [ids.map(j => j === end ? R.nets[k].label : ''), []];
+  update.textposition = [end != null && X[end][0] > 0 ? 'top left' : 'top right', 'middle center'];
+  Plotly.restyle(pel, update, [line, ring]);
+}
+
 function embAxisTitle(R, c, k, cols) {
   if (c.layout === 'pca') return `PC ${cols[k] + 1} (${(100 * R.pca.share[cols[k]]).toFixed(1)}% of variance)`;
   return `${EMB_AXN[c.layout]} ${k + 1}`;
@@ -712,9 +863,27 @@ FIG['embed'] = (el, d, c) => {
   const gk = R0.geoms.map(g => g.key), prim = R0.geoms.find(g => g.primary).key;
   if (!gk.includes(c.geom)) c.geom = prim;
   if (!gk.includes(c.cmp) || c.cmp === prim) c.cmp = gk.includes('cka_raw') ? 'cka_raw' : gk.filter(k => k !== prim).pop();
-  fig.querySelectorAll('.geobar .ctl').forEach(w => { if (w.dataset.ctl !== 'panels') w.querySelectorAll('.seg button').forEach(b => { b.hidden = !gk.includes(b.dataset.v); }); });
+  fig.querySelectorAll('[data-ctl=geom], [data-ctl=cmp]').forEach(w => { if (w.dataset.ctl !== 'panels') w.querySelectorAll('.seg button').forEach(b => { b.hidden = !gk.includes(b.dataset.v); }); });
   syncControls(fig);
   const two = c.panels === 'two', R = embGeom(R0, c.geom), R2 = embGeom(R0, c.cmp), shared = embShared(R, R2);
+  const checks = fig.querySelector('.embchecks'), angle = c.colour === 'angle';
+  const walk = fig.querySelector('[data-ctl=geom] button[data-v="' + prim + '"]');
+  walk.textContent = R0.geoms.filter(g => g.family === 'walk').length === 1 ? 'walk' : R0.geoms.find(g => g.primary).btn;
+  const pending = [R, ...(two ? [R2] : [])].filter(r => !r.geo.bytes);
+  el.__request = null;
+  if (pending.length) {
+    fig.querySelector('.embreading output').textContent = 'Loading angles…';
+    const request = el.__request = Promise.all(pending.map(embLoad));
+    el.__ready = request.then(() => { if (el.__request === request) draw(fig); }).catch(err => {
+      if (el.__request === request) fig.querySelector('.embreading output').textContent = 'Could not load angles. Change distance to retry.';
+      console.error(err);
+    });
+    return;
+  }
+  const scale = seq(), palette = Array.from({length: 256}, (_, j) => embSample(scale, 1 - j / 255));
+  R.nets.forEach(net => { net.label = embNetName(net); });
+  const defNet = Math.max(0, R.nets.findIndex(net => net.family === 'resnet50' && net.signal === 'labels'));
+  const defaultPin = R.ni.indexOf(defNet) + Math.floor((R.nets[defNet].n - 1) / 2);
   const wrap = fig.querySelector('.embwrap'), pane2 = fig.querySelector('.embpane.p2'), el2 = pane2.querySelector('.embplot2');
   wrap.classList.toggle('two', two); pane2.hidden = !two;
   if (!two && el2.__last) { Plotly.purge(el2); el2.__last = null; el2.__clickBound = false; }
@@ -733,25 +902,49 @@ FIG['embed'] = (el, d, c) => {
   const netCat = R.nets.map(cats.of), netCol = netCat.map(k => cats.col[k] || t.neutral), netDash = netCat.map(k => !cont && !!(cats.dash && cats.dash[k]));
   const untrained = R.nets.map(N_ => N_.signal === 'none');
   const shown = R.nets.map((_, i) => !(V.hideUn && untrained[i]));   // view only: hidden networks still count in every score
-  if (el.__sel != null && !shown[R.ni[el.__sel]]) el.__sel = null;
+  if (el.__sel == null || !shown[R.ni[el.__sel]]) el.__sel = defaultPin;
   const iso = el.__iso, sel = el.__sel != null && el.__sel < n ? el.__sel : null;
-  const on = R.nets.map((_, i) => (!iso.size || iso.has(i)) && (sel == null || R.ni[sel] === i));
+  const on = R.nets.map((_, i) => !iso.size || iso.has(i));
   const depthCut = V.depth < 0.999 ? V.depth : 1;
   let start = 0; const starts = []; R.nets.forEach(N_ => { starts.push(start); start += N_.n; });
 
+  el.__tap = null;
+  if (first) {
+    checks.addEventListener('toggle', () => draw(fig));
+    document.addEventListener('pointerdown', e => {
+      if (el.__tap != null && !e.target.closest('.embstrip, .embreading')) { el.__tap = null; el.__preview(null); }
+    });
+  }
+  el.__pin = i => {
+    if (R.depth[i] > depthCut) { V.stopPlay(); V.depth = 1; }
+    el.__sel = i;
+    draw(fig);
+  };
+  const shade = embStrips(fig, el, R, starts, shown, depthCut, palette);
+  shade(null, null);
+  cancelAnimationFrame(el.__frame);
+  el.__preview = (i, k = i == null ? null : R.ni[i]) => {
+    cancelAnimationFrame(el.__frame);
+    el.__frame = requestAnimationFrame(() => {
+      shade(i, k);
+      embPreviewMap(el, R, i, k, sel, starts, depthCut, palette);
+      if (two) embPreviewMap(el2, R2, i, k, sel, starts, depthCut, palette);
+    });
+  };
   const famName = N_ => embFam(N_.family);
   // one map: the roster seen in geometry R, drawn at coordinates X with fidelity F; O is the other geometry. Returns the
   // selected layer's nearest points in this picture. Side by side, it runs once per map.
   const paint = (pel, R, X, F, O) => {
     const hover = R.ni.map((ni, i) => {
       const N_ = R.nets[ni];
-      return `<b>${N_.net}</b> · ${R.site[i]} <span style="opacity:.7">(site ${R.idx[i] + 1} of ${N_.n}${R.readout[i] ? ', readout' : ''})</span>` +
+      if (angle && !checks.open) return `<b>${embLayer(R, i)}</b><br>${f2(embByte(R, sel, i) * EMB_RAD)} rad from the pin`;
+      return `<b>${N_.label}</b> · ${R.site[i]} <span style="opacity:.7">(site ${R.idx[i] + 1} of ${N_.n}${R.readout[i] ? ', readout' : ''})</span>` +
         `<br>${famName(N_)} · ${N_.arch === 'vit' ? 'ViT' : 'convnet'} · ${EMB_SIG_LAB[N_.signal]}` +
         `<br>relative depth ${R.depth[i].toFixed(2)} · this picture keeps <b>${Math.round(10 * F.per[i])} of 10</b> true nearest` +
         (two || c.colour === 'shared' ? `<br><b>${Math.round(10 * shared[i])} of 10</b> nearest layers the same in ${R.geo.name} and ${O.geo.name}` : '');
     });
-    const sym = R.idx.map((k, i) => (k === 0 ? (D === 3 ? 'square' : 'circle-open') : R.readout[i] ? 'diamond' : 'circle'));   // gl3d draws open glyphs without per-point colour
-    const size = R.idx.map((k, i) => (D === 3 ? (k === 0 ? 8 : R.readout[i] ? 10 : 6.5 + 1.5 * R.depth[i]) : (k === 0 ? 9.5 : R.readout[i] ? 10 : 6.5 + 1.5 * R.depth[i])));
+    const sym = R.idx.map((k, i) => angle ? 'circle' : (k === 0 ? (D === 3 ? 'square' : 'circle-open') : R.readout[i] ? 'diamond' : 'circle'));   // gl3d draws open glyphs without per-point colour
+    const size = R.idx.map((k, i) => angle ? (D === 3 ? 7 : 8) : (D === 3 ? (k === 0 ? 8 : R.readout[i] ? 10 : 6.5 + 1.5 * R.depth[i]) : (k === 0 ? 9.5 : R.readout[i] ? 10 : 6.5 + 1.5 * R.depth[i])));
     const val = c.colour === 'depth' ? R.depth : c.colour === 'trust' ? F.per : c.colour === 'shared' ? shared : null;
     const byDepth = c.colour === 'depth', dScale = embScale(t, 'depth');   // depth colours the lines as well as the points; trust and shared colour points only
     if (c.colour === 'trust' || c.colour === 'shared') for (let i = 0; i < size.length; i++) size[i] *= D === 3 ? 1.35 : 1.15;   // the points carry the reading, so they get bigger and the lines recede
@@ -789,11 +982,12 @@ FIG['embed'] = (el, d, c) => {
           const {pts, dep} = path(i);
           if (pts.length < 2) continue;
           const ln = {width: on[i] && iso.size ? lineW * 1.35 : lineW};
-          if (!on[i]) Object.assign(ln, {color: ghost, width: 2});
+          if (angle) Object.assign(ln, {color: i === R.ni[sel] ? t.ink : ghost, width: i === R.ni[sel] ? 5 : 2});
+          else if (!on[i]) Object.assign(ln, {color: ghost, width: 2});
           else if (byDepth) Object.assign(ln, {color: dep, colorscale: dScale, cmin: 0, cmax: 1});
           else if (cont) Object.assign(ln, {color: ghost, width: 2});
           else Object.assign(ln, {color: dep, colorscale: [[0, embTint(t, netCol[i], 0)], [1, netCol[i]]], cmin: 0, cmax: 1});
-          if (netDash[i] && on[i]) ln.dash = 'dash';
+          if (!angle && netDash[i] && on[i]) ln.dash = 'dash';
           T.push(Object.assign({type, mode: 'lines', hoverinfo: 'skip', showlegend: false, line: ln}, xyzOf(pts)));
           if (depthCut < 1 && pts.length < R.nets[i].n + 1 && on[i]) fronts.push([pts[pts.length - 1], i]);
         }
@@ -803,8 +997,8 @@ FIG['embed'] = (el, d, c) => {
           const {pts, dep} = path(i);
           for (let q = 1; q < pts.length; q++) {
             const m = Math.round(((dep[q - 1] + dep[q]) / 2) * 4) / 4;
-            const col = !on[i] ? ghost : byDepth ? embSample(dScale, m) : cont ? ghost : embTint(t, netCol[i], m);
-            const w = !on[i] ? 1 : cont && !byDepth ? 1 : (iso.size ? lineW * 1.5 : lineW), dash = netDash[i] && on[i] ? 'dash' : 'solid';
+            const col = angle ? (i === R.ni[sel] ? t.ink : ghost) : !on[i] ? ghost : byDepth ? embSample(dScale, m) : cont ? ghost : embTint(t, netCol[i], m);
+            const w = angle ? (i === R.ni[sel] ? 2.5 : 1) : !on[i] ? 1 : cont && !byDepth ? 1 : (iso.size ? lineW * 1.5 : lineW), dash = !angle && netDash[i] && on[i] ? 'dash' : 'solid';
             const key = col + '|' + w + '|' + dash;
             if (!groups.has(key)) groups.set(key, {col, w, dash, pts: []});
             groups.get(key).pts.push(pts[q - 1], pts[q], null);
@@ -820,21 +1014,23 @@ FIG['embed'] = (el, d, c) => {
           D === 2 ? {line: {width: pts[1].map(i => (sym[i] === 'circle-open' ? 1.3 : 0)), color: dimPt}} : {line: {width: 0, color: t.surface}})},
         settled ? {} : {hoverinfo: 'skip', hovertemplate: null}, xyz(pts[1])));
       const mk = {size: pts[0].map(i => size[i]), symbol: pts[0].map(i => sym[i]), opacity: 1};
-      if (cont) Object.assign(mk, {color: pts[0].map(i => val[i]), colorscale: embScale(t, c.colour), cmin: 0, cmax: 1, showscale: pel === el,   // side by side, the left map carries the colour bar
+      if (angle) mk.color = pts[0].map(i => palette[embByte(R, sel, i)]);
+      else if (cont) Object.assign(mk, {color: pts[0].map(i => val[i]), colorscale: embScale(t, c.colour), cmin: 0, cmax: 1, showscale: pel === el,   // side by side, the left map carries the colour bar
         colorbar: cbar(c.colour === 'depth' ? 'relative depth (0 = first site, 1 = output)' : c.colour === 'shared' ? 'share of its 10 nearest layers the same in both geometries' : 'share of its 10 true nearest layers kept',
           narrow ? {orientation: 'h', x: 0.5, xanchor: 'center', y: -0.02, yanchor: 'top', len: 0.9, thickness: 10, title: {side: 'top'}} : {len: 0.5, x: 0.98, thickness: 11})});
       else mk.color = pts[0].map(ptCol);
       if (D === 2) mk.line = {width: pts[0].map(i => (sym[i] === 'circle-open' ? 1.8 : 0.9)), color: pts[0].map(i => (sym[i] !== 'circle-open' ? t.surface : byDepth ? embSample(dScale, R.depth[i]) : cont ? t.ink2 : ptCol(i)))};
       else mk.line = {width: 1, color: t.surface};
-      T.push(Object.assign({type, mode: 'markers', showlegend: false, customdata: pts[0], text: pts[0].map(i => hover[i]), hovertemplate: '%{text}<extra></extra>', marker: mk},
+      if (angle) mk.line = {width: 0.7, color: t.axis};
+      T.push(Object.assign({type, name: angle ? 'angle' : 'layers', mode: 'markers', showlegend: false, customdata: pts[0], text: pts[0].map(i => hover[i]), hovertemplate: '%{text}<extra></extra>', marker: mk},
         settled ? {} : {hoverinfo: 'skip', hovertemplate: null}, xyz(pts[0])));
       if (fronts.length) T.push(Object.assign({type, mode: 'markers', hoverinfo: 'skip', showlegend: false,
         marker: {size: D === 3 ? 6 : 10, symbol: 'circle', color: fronts.map(([, i]) => (cont ? t.ink2 : netCol[i])), line: {width: D === 3 ? 0 : 2, color: t.surface}}}, xyzOf(fronts.map(f => f[0]))));
       if (sel != null && vis(sel) && settled) {   // links are classified on the settled picture X (as in the side panel), drawn at the current coordinates
-        const truth = R.nb[sel], tset = new Set(truth), oset = new Set(O.nb[sel]);
+        const truth = checks.open ? R.nb[sel] : [], tset = new Set(truth), oset = new Set(O.nb[sel]);
         // one map: grey = kept close by the picture, red = moved away by it. Side by side: grey = among the 10 nearest in both geometries, red = in this one only
         const keep = two ? j => oset.has(j) : j => selRank.rank[j] <= 10;
-        const kept = truth.filter(j => keep(j) && vis(j)), missed = truth.filter(j => !keep(j) && vis(j)), fake = two ? [] : selRank.near.filter(j => !tset.has(j) && vis(j));
+        const kept = truth.filter(j => keep(j) && vis(j)), missed = truth.filter(j => !keep(j) && vis(j)), fake = two || !checks.open ? [] : selRank.near.filter(j => !tset.has(j) && vis(j));
         const seg = js => js.flatMap(j => [sel, j, null]);
         const keptCol = D === 3 ? embMix(t.surface, t.ink2, 0.6) : t.ink2;
         if (kept.length) T.push(Object.assign({type, mode: 'lines', hoverinfo: 'skip', showlegend: false, line: {color: keptCol, width: D === 3 ? 3 : 1.6}}, xyz(seg(kept))));
@@ -844,10 +1040,12 @@ FIG['embed'] = (el, d, c) => {
         if (kept.length) T.push(ring(kept, keptCol, D === 3 ? 'circle' : 'circle-open', 8, 12));
         if (missed.length) T.push(ring(missed, t.S[7], D === 3 ? 'circle' : 'circle-open', 9, 12));
         if (fake.length) T.push(ring(fake, t.S[3], D === 3 ? 'diamond' : 'diamond-open', 9, 12));
-        T.push(ring([sel], t.ink, D === 3 ? 'circle' : 'circle-open', 9, 17, D === 3 ? t.ink : undefined));
+        T.push(ring([sel], D === 3 ? t.ink : t.surface, D === 3 ? 'circle' : 'star', 9, 19, t.ink));
       }
-      if (two && settled) T.push(Object.assign({type, mode: 'markers', name: 'peer-ring', hoverinfo: 'skip', showlegend: false,   // filled in when the same layer is hovered in the other map
-        marker: {symbol: 'circle-open', size: D === 3 ? 13 : 20, color: t.ink, line: {width: D === 3 ? 3 : 2.5, color: t.ink}}}, xyz([])));
+      if (settled) T.push(Object.assign({type, mode: 'lines+text', name: 'preview', hoverinfo: 'skip', showlegend: false,
+        line: {color: t.S[1], width: D === 3 ? 6 : 2.5}, textfont: {family: FONT, color: t.ink, size: 13}}, xyz([])));
+      if (settled) T.push(Object.assign({type, mode: 'markers', name: 'peer-ring', hoverinfo: 'skip', showlegend: false,   // filled in when the same layer is hovered in the other map
+        marker: {symbol: 'circle-open', size: D === 3 ? 13 : 18, color: t.S[1], line: {width: D === 3 ? 3 : 2.5, color: t.S[1]}}}, xyz([])));
       return T;
     };
     // frame the shown layers: each axis spans its data (with a margin) and the 3-D box keeps their true proportions
@@ -856,15 +1054,17 @@ FIG['embed'] = (el, d, c) => {
       const pad = 0.06 * (hi - lo || 1); return [lo - pad, hi + pad]; });
     const full = document.fullscreenElement === fig || fig.classList.contains('expanded');
     const height = full ? Math.max(360, window.innerHeight - (pel.getBoundingClientRect().top - fig.getBoundingClientRect().top) - 74)
+      : D === 2 && !two ? Math.min(520, Math.max(290, pel.clientWidth * 0.85))
       : narrow ? Math.round(Math.min(two ? 420 : 560, Math.max(two ? 340 : 400, window.innerHeight * (two ? 0.5 : 0.66))))
       : Math.round(Math.min(two ? 620 : 780, Math.max(two ? 480 : 580, window.innerHeight * (two ? 0.68 : 0.8))));
-    const selLabel = sel == null ? null : `${R.nets[R.ni[sel]].net} · ${R.site[sel]}`;
+    const selLabel = embLayer(R, sel);
     const lay = (rg, Xc, settled) => {
       const pca = c.layout === 'pca';
       const ax = (k) => ({title: {text: embAxisTitle(R, c, k, cols), font: {size: 12, color: t.ink2}}, range: rg[k], tickfont: {size: 10, color: t.muted},
         gridcolor: embMix(t.surface, t.grid, t.dark ? 0.9 : 0.75), zerolinecolor: t.axis, linecolor: t.axis, showspikes: false});
       const base = {paper_bgcolor: t.surface, plot_bgcolor: t.surface, font: {family: FONT, size: 12, color: t.ink2}, showlegend: false, hovermode: 'closest',
-        hoverlabel: {font: {family: FONT, size: 12.5, color: t.ink}, align: 'left', bgcolor: t.surface, bordercolor: t.axis}, height, uirevision: 'emb'};
+        hoverlabel: {font: {family: FONT, size: 12.5, color: t.ink}, align: 'left', bgcolor: t.surface, bordercolor: t.axis},
+        width: pel.clientWidth, height, uirevision: 'emb'};
       if (D === 3) {
         const span = rg.map(r => r[1] - r[0]), m = Math.max(...span);
         const a3 = k => Object.assign(ax(k), {showbackground: false, backgroundcolor: t.dark ? embMix(t.surface, t.ink, 0.035) : embMix(t.surface, t.ink, 0.03),
@@ -879,6 +1079,8 @@ FIG['embed'] = (el, d, c) => {
       }
       const ann = sel == null || !settled || R.depth[sel] > depthCut + 1e-9 ? [] : [{x: Xc[sel][0], y: Xc[sel][1], text: selLabel, showarrow: true, arrowhead: 0, arrowwidth: 1.2, arrowcolor: t.ink2, ax: Xc[sel][0] > 0 ? -48 : 48, ay: -48,
         font: {size: 12.5, color: t.ink}, bgcolor: t.surface, bordercolor: t.axis, borderpad: 3}];
+      if (angle && !pca) return Object.assign(base, {annotations: ann, margin: {l: 8, r: 8, t: 8, b: 8},
+        xaxis: {visible: false, range: rg[0]}, yaxis: {visible: false, scaleanchor: 'x', range: rg[1]}});
       return Object.assign(base, {annotations: ann, margin: narrow ? {l: 40, r: 8, t: 8, b: cont ? 92 : 44} : {l: 56, r: 12, t: 10, b: 50},
         xaxis: AX(Object.assign(ax(0), {zeroline: false, showgrid: pca, showticklabels: pca, ticks: pca ? 'outside' : ''})),
         yaxis: AX(Object.assign(ax(1), {scaleanchor: 'x', zeroline: false, showgrid: pca, showticklabels: pca, ticks: pca ? 'outside' : ''}))});
@@ -909,7 +1111,7 @@ FIG['embed'] = (el, d, c) => {
         const p = ev && ev.points && ev.points[0]; if (!p) return;
         const ids = p.data && p.data.customdata; const i = ids ? ids[p.pointNumber] : null;
         if (typeof i !== 'number') return;
-        el.__sel = el.__sel === i ? null : i; draw(fig);
+        el.__pin(i);
       });
       if (pel === el) embBindView(el, fig);
       else {   // the right map: its camera drives the left one's (which drives it back through embCamPush's guard)
@@ -917,8 +1119,8 @@ FIG['embed'] = (el, d, c) => {
         pel.on('plotly_relayout', onCam); pel.on('plotly_relayouting', onCam);
       }
       pel.on('plotly_hover', ev => { const p = ev && ev.points && ev.points[0], ids = p && p.data && p.data.customdata, i = ids ? ids[p.pointNumber] : null;
-        if (typeof i === 'number') embRingPeer(fig, pel, i); });
-      pel.on('plotly_unhover', () => embRingPeer(fig, pel, null));
+        if (typeof i === 'number') el.__preview(i); });
+      pel.on('plotly_unhover', () => el.__preview(null));
     }
     return selRank;
   };
@@ -939,6 +1141,10 @@ FIG['embed'] = (el, d, c) => {
   fig.querySelector('.embsub').textContent = `${R.title} · ${n} layers of ${R.nets.length} networks · ${two ? `${R.geo.name} (left) and ${R2.geo.name} (right)` : R.geo.name} · layout: ${EMB_ALGO[c.layout]}`;
   const pt = fig.querySelectorAll('.embptitle');
   pt[0].textContent = two ? R.geo.name : ''; pt[1].textContent = two ? R2.geo.name : '';
+  fig.querySelectorAll('.embscore').forEach((node, j) => {
+    const score = j ? F2 : F;
+    node.textContent = score ? `${EMB_NAME[c.layout]}, ${D}-D · keeps ${pct(score.nn)} of each layer’s ${d.k} nearest layers on average` : '';
+  });
   const npairs = (n * (n - 1) / 2).toLocaleString('en-US');
   const rowsF = EMB_ORDER.map(k => {
     if (k === 'pca') { const key2 = (c.layout === 'pca' ? cols.slice().sort((a, b) => a - b) : [0, 1, 2].slice(0, D)).join(','); const [rho, nn] = R.pca.subsets[key2];
@@ -986,7 +1192,7 @@ ${hiddenTxt.length ? `<div class="viewnote"><b>View only:</b> ${hiddenTxt.join('
   else {
     const {near, rank} = selRank, truth = R.nb[sel], tset = new Set(truth);
     const nk = truth.filter(j => rank[j] <= 10).length, fakes = near.filter(j => !tset.has(j)).length;
-    const nm = j => `${R.nets[R.ni[j]].net} · ${R.site[j]}`;
+    const nm = j => embLayer(R, j);
     const oset = new Set(R2.nb[sel]), nBoth = truth.filter(j => oset.has(j)).length, only2 = R2.nb[sel].map((j, r) => [j, R2.nbt[sel][r]]).filter(([j]) => !tset.has(j));
     const cmpTxt = `<div class="selsum"><b>${nBoth} of 10</b> are also among its 10 nearest in ${R2.geo.name}.${only2.length ? ` ${R2.geo.name} puts these in their place:` : ''}</div>` +
       (only2.length ? `<ul class="only2">${only2.map(([j, a]) => `<li class="pick" data-i="${j}" tabindex="0" role="button"><span>${nm(j)}${R.ni[j] === R.ni[sel] ? ' <span class="ro">own</span>' : ''}</span><span class="n">${a.toFixed(3)}</span></li>`).join('')}</ul>` : '');
@@ -995,7 +1201,7 @@ ${two ? '' : `<div class="selsum">This picture keeps <b>${nk} of 10</b> among th
 <table><thead><tr><th>#</th><th>layer</th><th class="n">angle (rad)</th>${two ? '' : '<th class="n">rank here</th>'}<th class="n" title="also among its 10 nearest in ${R2.geo.name}">in both</th></tr></thead><tbody>${truth.map((j, r) =>
   `<tr class="pick" data-i="${j}" tabindex="0" role="button"><td>${r + 1}</td><td>${nm(j)}${R.ni[j] === R.ni[sel] ? ' <span class="ro">own</span>' : ''}${!shown[R.ni[j]] ? ' <span class="ro">hidden</span>' : R.depth[j] > depthCut + 1e-9 ? ' <span class="ro">not yet drawn</span>' : ''}</td><td class="n">${R.nbt[sel][r].toFixed(3)}</td>` +
   (two ? '' : `<td class="n${rank[j] > 10 ? ' miss' : ''}">${rank[j]}</td>`) + `<td class="n${oset.has(j) ? '' : ' nob'}">${oset.has(j) ? '✓' : 'no'}</td></tr>`).join('')}</tbody></table>
-${cmpTxt}<div class="note">Angles in radians. "Own": a site of the same network. "In both": also among its 10 nearest in ${R2.geo.name}. Click a row to move to that layer.</div><button type="button" class="clr">Clear selection</button></div>`;
+${cmpTxt}<div class="note">Angles in radians. "Own": a site of the same network. "In both": also among its 10 nearest in ${R2.geo.name}. Click a row to move to that layer.</div><button type="button" class="clr">Reset pin</button></div>`;
     selBox.querySelectorAll('.pick').forEach(tr => {
       const go = () => { const j = Number(tr.dataset.i); if (!shown[R.ni[j]]) V.hideUn = false;   // reveal what the view hides, so the new selection is drawn
         if (R.depth[j] > depthCut + 1e-9) { V.stopPlay(); V.depth = 1; fig.querySelector('.embview input[type=range]').value = '100'; }
@@ -1011,11 +1217,11 @@ ${cmpTxt}<div class="note">Angles in radians. "Own": a site of the same network.
 
   // the compared geometry against the walk: a sample of layer pairs, the stored rank correlations and 10-nearest overlaps
   const cmpBox = fig.querySelector('.embcmp'), C = R0.cmp, gP = R0.geoms.find(g => g.primary), gC = R0.geoms.find(g => g.key === c.cmp);
-  const ckey = [R0.key, c.cmp, t.dark, sel].join('|');
-  if (cmpBox.__key !== ckey) {
+  const ckey = [R0.key, c.cmp, t.dark, sel, checks.open].join('|');
+  if (checks.open && cmpBox.__key !== ckey) {
     cmpBox.__key = ckey;
     const pr = C.pairs, np = pr.i.length, nSame = pr.same.reduce((a, b) => a + b, 0), xs = pr.th[C.primary], ys = pr.th[c.cmp];
-    const nm = j => `${R0.nets[R0.ni[j]].net} · ${R0.site[j]}`;
+    const nm = j => embLayer(R0, j);
     const tr = (want, col, name) => { const ix = pr.i.map((_, k) => k).filter(k => pr.same[k] === want);
       return {type: 'scatter', mode: 'markers', name, x: ix.map(k => xs[k]), y: ix.map(k => ys[k]), customdata: ix.map(k => pr.i[k]),
         text: ix.map(k => `${nm(pr.i[k])}<br>${nm(pr.j[k])}`), marker: {color: col, size: 4, opacity: 0.4},
@@ -1047,20 +1253,21 @@ ${cmpTxt}<div class="note">Angles in radians. "Own": a site of the same network.
   if (!fig.__sbsBound) {   // the prose button under the walk equation opens the comparison
     fig.__sbsBound = true;
     document.querySelectorAll('.sbs-go').forEach(b => b.addEventListener('click', () => {
+      checks.open = true;
       const st = figState(fig); Object.assign(st, {panels: 'two', geom: C.primary, cmp: 'cka_raw'}); syncControls(fig); draw(fig);
       fig.scrollIntoView({behavior: embStill() ? 'auto' : 'smooth', block: 'start'});
     }));
   }
 
   // legend: one row per category with its networks; clicking a name or a category isolates it
-  const lg = fig.querySelector('.emblegend'), gcats = cont ? embCats(t, 'signal') : cats;
+  const lg = fig.querySelector('.emblegend'), gcats = cont || angle ? embCats(t, 'signal') : cats;
   const groups = gcats.order.map(k => ({k, nets: R.nets.map((N_, i) => [N_, i]).filter(([N_]) => gcats.of(N_) === k)})).filter(g => g.nets.length);
   const fold = R.nets.length > EMB_LEGEND_COLLAPSE;
-  const sw = k => { if (cont) return '';
+  const sw = k => { if (cont || angle) return '';
     const col = gcats.col[k], a = embTint(t, col, 0);
     return gcats.dash && gcats.dash[k] ? `<span class="sw" style="background:repeating-linear-gradient(90deg, ${col} 0 5px, transparent 5px 8px)"></span>`
       : `<span class="sw" style="background:linear-gradient(90deg, ${a}, ${col})"></span>`; };
-  const keyLine = `<span class="gk"><b>${D === 3 ? '■' : '○'}</b> first site</span><span class="gk"><b>◆</b> readout (pool or out)</span>` +
+  const keyLine = angle ? '' : `<span class="gk"><b>${D === 3 ? '■' : '○'}</b> first site</span><span class="gk"><b>◆</b> readout (pool or out)</span>` +
     (cont ? '' : `<span class="gk"><i class="grad" style="background:linear-gradient(90deg, ${embTint(t, t.ink2, 0)}, ${t.ink2})"></i> colour strengthens from first site to readout</span>`) +
     (gcats.dash && groups.some(g => gcats.dash[g.k]) && !cont ? `<span class="gk"><i class="dsh"></i> dashed: shuffled labels</span>` : '');
   lg.classList.toggle('inline', fold && !V.open.size);
@@ -1068,7 +1275,7 @@ ${cmpTxt}<div class="note">Angles in radians. "Own": a site of the same network.
     `${iso.size ? ' <button type="button" class="all">Show all</button>' : ''}</div></div>` + groups.map(g => {
       const open = !fold || V.open.has(g.k), anyOn = g.nets.some(([, i]) => iso.has(i));
       return `<div class="grp${open ? '' : ' folded'}"><button type="button" class="cat${anyOn ? ' has' : ''}" data-k="${g.k}" aria-pressed="${g.nets.every(([, i]) => iso.has(i))}">${sw(g.k)}${gcats.lab(g.k)} <span class="cnt">${g.nets.length}</span></button>` +
-        (open ? g.nets.map(([N_, i]) => `<button type="button" class="net${iso.has(i) ? ' on' : iso.size ? ' off' : ''}${shown[i] ? '' : ' hid'}" data-i="${i}" aria-pressed="${iso.has(i)}" title="${N_.recipe}">${N_.net}</button>`).join('') : '') +
+        (open ? g.nets.map(([N_, i]) => `<button type="button" class="net${iso.has(i) ? ' on' : iso.size ? ' off' : ''}${shown[i] ? '' : ' hid'}" data-i="${i}" aria-pressed="${iso.has(i)}" title="${N_.recipe}">${N_.label}</button>`).join('') : '') +
         (fold ? `<button type="button" class="more" data-k="${g.k}" aria-expanded="${open}">${open ? 'fold' : `show ${g.nets.length === 1 ? 'it' : 'all ' + g.nets.length}`}</button>` : '') + '</div>';
     }).join('');
   lg.querySelectorAll('button.net').forEach(b => { b.onclick = () => { const i = Number(b.dataset.i); if (iso.has(i)) iso.delete(i); else iso.add(i); draw(fig); }; });
