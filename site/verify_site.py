@@ -21,6 +21,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS, RES = ROOT / 'docs', ROOT / 'results'
+if os.environ.get('LAYERSPACE_DOCS'):   # check a scratch build (see build_site.py)
+    DOCS = Path(os.environ['LAYERSPACE_DOCS'])
+NUMBERS = DOCS.parent / 'numbers.json' if os.environ.get('LAYERSPACE_DOCS') else ROOT / 'site' / 'numbers.json'
 PAGES = [('overview', 'index.html'), ('method', 'method.html'), ('experiments', 'experiments/index.html'),
          ('stage1', 'experiments/stage1.html'), ('stage2', 'experiments/stage2.html'), ('embedding', 'experiments/embedding.html'),
          ('lm', 'experiments/lm.html'),
@@ -260,7 +263,7 @@ def number_checks():
         ('experiments/embedding.html', f"{100 * (1 - max(x[1] for x in cka)):.0f}%", 'Layer map: fewest of 10 nearest layers CKA replaces'),
         ('experiments/embedding.html', f"{100 * (1 - min(x[1] for x in cka)):.0f}%", 'Layer map: most of 10 nearest layers CKA replaces'),
     ]
-    numbers = json.loads((ROOT / 'site' / 'numbers.json').read_text())
+    numbers = json.loads(NUMBERS.read_text())
     fails = []
     for page, s, what in checks:
         ok = re.search(r'(?<![\d.])' + re.escape(s) + r'(?![\d])', text_of(page)) is not None

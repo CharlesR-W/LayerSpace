@@ -177,7 +177,7 @@ def _layer_grams(cfg, net, device, with_norms=False):
         yield (C, torch.from_numpy(norms[l]).to(device).double()) if with_norms else C
 
 
-@app.function(image=IMAGE, gpu=GPU, cpu=4, memory=49152, timeout=2 * 3600, volumes=VOLS, max_containers=16)
+@app.function(image=IMAGE, gpu=GPU, cpu=4, memory=65536, timeout=3 * 3600, volumes=VOLS, max_containers=16)
 def space_unit(run_id: str, name: str, cfg: dict) -> dict:
     """One layer-by-layer matrix.  name: a variant, or 'cka', 'cka_raw', 'knnov', 'bures_r', 'procrustes_r'.
 
@@ -244,10 +244,13 @@ def space_unit(run_id: str, name: str, cfg: dict) -> dict:
                         Q, have = Q @ Q, have * 2
                     yield space.layer_vector(Q)
         bank = torch.zeros((L, n * n), dtype=torch.float32, device='cuda' if L * n * n * 4 < 17e9 else 'cpu')
-        for a, net in enumerate(nets):
-            for l, z in enumerate(rows(net)):
+        s_off, s_diag = np.zeros(L), np.zeros(L)             # of each unit vector, as an (n, n) matrix: its exact
+        for a, net in enumerate(nets):                       # mean inner product under a permutation of the probe
+            for l, z in enumerate(rows(net)):                # follows from these (space.perm_reference times n)
                 bank[offs[a] + l] = z.to(bank.device)
-        res = dict(value=space.gram_affinity(bank, 'cuda').numpy())
+                s_diag[offs[a] + l] = float(z.view(n, n).diagonal().double().sum())
+                s_off[offs[a] + l] = float(z.double().sum()) - s_diag[offs[a] + l]
+        res = dict(value=space.gram_affinity(bank, 'cuda').numpy(), s_off=s_off, s_diag=s_diag)
         del bank
     out = root / 'space'
     out.mkdir(parents=True, exist_ok=True)

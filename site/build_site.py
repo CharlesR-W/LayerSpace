@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import math
 import re
 import shutil
@@ -25,6 +26,9 @@ sys.path.insert(0, str(ROOT))
 from layerspace import measure  # noqa: E402  (definitions of pair types and Spearman strata; read only)
 
 RES, DOCS, STATIC = ROOT / 'results', ROOT / 'docs', Path(__file__).resolve().parent / 'static'
+if os.environ.get('LAYERSPACE_DOCS'):   # scratch builds (e.g. from pilot data) go elsewhere and leave docs/ and site/numbers.json alone
+    DOCS = Path(os.environ['LAYERSPACE_DOCS'])
+NUMBERS = DOCS.parent / 'numbers.json' if os.environ.get('LAYERSPACE_DOCS') else Path(__file__).parent / 'numbers.json'
 REPO = 'https://github.com/CharlesR-W/LayerSpace'
 SPEC_URL = REPO + '/blob/main/SPEC.md'
 REVIEWS_URL = REPO + '/blob/main/reviews/README.md'
@@ -155,7 +159,7 @@ numbers embedded in each page; mathematics by MathJax. Code, specification and d
         out.parent.mkdir(parents=True, exist_ok=True)
         text = self.render()
         out.write_text(text, encoding='utf-8')
-        print(f'wrote {out.relative_to(ROOT)} ({len(text.encode()) / 1e6:.2f} MB, {len(self.data)} figures)')
+        print(f'wrote {out} ({len(text.encode()) / 1e6:.2f} MB, {len(self.data)} figures)')
 
 
 def table(header, rows, num_cols=(), group_rows=()):
@@ -1674,7 +1678,7 @@ For scale, the walk itself with {walk_k} neighbours instead of 100 keeps {N['emb
 <p class="measure">Both start from the same table: how similar each pair of probe images is inside one layer. The walk keeps only each
 image's 100 or so nearest images and compares layers by where those short steps lead, which is local structure. CKA compares the whole table at
 once, and its sum over all image pairs is dominated by the large-scale arrangement, which groups of images lie far apart: global structure.
-The same comparison for two language models, over layers and token positions, is in the <a href="lm.html">viewer for language models</a>.</p>''')
+The same comparison for five language models, over layers and token positions, is in the <a href="lm.html">viewer for language models</a>.</p>''')
     pg.add(r'''<div class="eq">$$\mathrm{CKA}(A,B) = \frac{\langle \tilde K_A, \tilde K_B\rangle}{\|\tilde K_A\|\,\|\tilde K_B\|}\,, \qquad
 \theta_{\mathrm{CKA}}(A,B) = \arccos\,\mathrm{CKA}(A,B)$$
 <div class="where">\(\tilde K_A = H K_A H\) is layer \(A\)'s Gram matrix over the \(N\) probe images, centred (\(H\) the centring matrix), and the
@@ -1800,7 +1804,7 @@ def main():
     pages = [overview(), method(), experiments_index(pt_card)] + pages
     for p in pages:
         p.write()
-    (Path(__file__).parent / 'numbers.json').write_text(json.dumps(NUM, indent=1, ensure_ascii=False) + '\n')
+    NUMBERS.write_text(json.dumps(NUM, indent=1, ensure_ascii=False) + '\n')
     text = ''.join(p.render() for p in pages)
     bad = [s for s in ('—',) if s in text]
     if bad:

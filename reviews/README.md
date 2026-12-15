@@ -56,3 +56,15 @@ findings, all taken in revision 2:
 
 Also taken: walks are not stored (27 GB per roster otherwise) and the pilot runs at full probe size. Revision 2 was
 not sent for a second read (projected spend under $10).
+
+## Stage 3b: six sheets, cross-tokenizer probe, calibration (`SPEC_LM2.md`), 2026-12-14
+
+Sent before any code (projected spend $15 to $25) to GPT-6.3 Astra. Verdict: revise before launch. Three blockers, all taken:
+Mamba's hidden-state list has no embedding entry (indexing fixed, library pinned, checks added); right padding changes
+Mamba's cached state (rows grouped by exact length, fresh cache per batch); loading every model at once and holding the
+geometry bank on the GPU do not fit (sequential loading, bank in main memory, full-size benchmark in the pilot, analysis
+on Modal). Should-fix items taken: forced-token continuation measured against natural tokenization; the checkbox named a
+clipped permutation-mean correction with the percentile form kept separate; statistics over a maximum recomputed under
+each shared permutation; calibrated layouts by dissimilarity only; K1 to K3 reported separately with the Mamba pair left
+out of independent-model summaries. Not taken: re-estimating the state sheet's two weights on each half probe (kept at
+the full-probe weights, stated in the spec). The spec's "Revisions after review" section lists each change.

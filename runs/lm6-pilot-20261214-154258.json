@@ -1,0 +1,11 @@
+{
+ "run_id": "lm6-pilot-20261214-154258",
+ "call_id": "fc-01M9VG8CZTFDGTZ97H3PMVP6VH",
+ "cfg": "cfg/lm6-pilot.json",
+ "launched": "Mon Dec 14 16:04:53 2026",
+ "gpu": "A10G",
+ "runs": {
+  "tok-prose-a": "lm-tok-prose-a-lm6-pilot-20261214-154258",
+  "doc-code": "lm-doc-code-lm6-pilot-20261214-154258"
+ }
+}

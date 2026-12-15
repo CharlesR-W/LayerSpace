@@ -6,3 +6,5 @@ build/
 .pytest_cache/
 results/lm/*.u8
 !docs/data/
+results/lm/*~*.json
+results/lm/*.lay.json
