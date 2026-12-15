@@ -1,0 +1,18 @@
+{
+ "run_id": "lm6-20261214-161421",
+ "call_id": "fc-01M9VGSR162TT78KW6BQP33ZP7",
+ "cfg": "cfg/lm6.json",
+ "launched": "Mon Dec 14 16:14:22 2026",
+ "gpu": "A10G",
+ "runs": {
+  "tok-prose-a": "lm-tok-prose-a-lm6-20261214-161421",
+  "tok-prose-b": "lm-tok-prose-b-lm6-20261214-161421",
+  "tok-code-a": "lm-tok-code-a-lm6-20261214-161421",
+  "tok-code-b": "lm-tok-code-b-lm6-20261214-161421",
+  "doc-prose": "lm-doc-prose-lm6-20261214-161421",
+  "doc-code": "lm-doc-code-lm6-20261214-161421"
+ },
+ "status": "finished, no failed units",
+ "wall_s": 6718,
+ "spend": 24.09
+}

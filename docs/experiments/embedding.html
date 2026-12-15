@@ -48,7 +48,7 @@ For scale, the walk itself with 30 or 300 neighbours instead of 100 keeps 96% to
 <p class="measure">Both start from the same table: how similar each pair of probe images is inside one layer. The walk keeps only each
 image's 100 or so nearest images and compares layers by where those short steps lead, which is local structure. CKA compares the whole table at
 once, and its sum over all image pairs is dominated by the large-scale arrangement, which groups of images lie far apart: global structure.
-The same comparison for two language models, over layers and token positions, is in the <a href="lm.html">viewer for language models</a>.</p>
+The same comparison for five language models, over layers and token positions, is in the <a href="lm.html">viewer for language models</a>.</p>
 <div class="eq">$$\mathrm{CKA}(A,B) = \frac{\langle \tilde K_A, \tilde K_B\rangle}{\|\tilde K_A\|\,\|\tilde K_B\|}\,, \qquad
 \theta_{\mathrm{CKA}}(A,B) = \arccos\,\mathrm{CKA}(A,B)$$
 <div class="where">\(\tilde K_A = H K_A H\) is layer \(A\)'s Gram matrix over the \(N\) probe images, centred (\(H\) the centring matrix), and the

@@ -1,0 +1,15 @@
+{"T": 64,
+ "N": 1024,
+ "sites": 17,
+ "seed": 0,
+ "rosters": ["tok-prose-a", "tok-prose-b", "tok-code-a", "tok-code-b", "doc-prose", "doc-code"],
+ "models": {
+   "pythia-1b": {"repo": "EleutherAI/pythia-1b", "start": "<|endoftext|>"},
+   "olmo-1b": {"repo": "allenai/OLMo-1B-0724-hf", "start": "<|endoftext|>"},
+   "gemma-1b": {"repo": "unsloth/gemma-3-1b-pt", "start": "<bos>"},
+   "qwen-1.7b": {"repo": "Qwen/Qwen3-1.7B-Base", "start": "<|endoftext|>"},
+   "mamba-1.4b": {"repo": "state-spaces/mamba-1.4b-hf", "start": "<|endoftext|>", "state": "mamba-1.4b-state", "batch": 64}},
+ "variants": {"primary": ["ea50", 1], "perp-15": ["ea15", 1], "perp-150": ["ea150", 1]},
+ "baselines": ["knnov", "cka", "cka_raw"],
+ "null": {"K": 200, "splits": 2, "positions": 8},
+ "local": {"m": 128, "rule": "ea13", "random": 2}}
