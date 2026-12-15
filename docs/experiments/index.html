@@ -13,7 +13,7 @@
 <main>
 <div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance,
 and a viewer of all their layers. Each experiment page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the
-recorded deviations.</p>
+recorded deviations. A later experiment (2026-12-14) splits the layer angle by probe input and asks what an input's share tracks.</p>
 <div class="cards">
 <a class="card span" href="embedding.html"><div class="kicker">Viewer · both stages</div><h3>The layer map: every layer as a point</h3>
 <p>All 276 Stage 1 layers, all 399 Stage 2 layers, or all 675 together, in 2-D or 3-D by PCA, stress MDS, UMAP or the diffusion map, one line per
@@ -28,7 +28,11 @@ and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one
 <p>ResNets, ConvNeXts and ViTs trained with labels, DINO, SwAV, VICReg, MAE, DINOv2/v3 or CLIP, and two untrained controls; 399 layers at 224 px.</p>
 <p><b>Result.</b> Each trained network's nearest network shares its architecture type (21 of 21) and almost always its training
 signal; untrained networks are far from all; the site rule moves the picture more than the probe.</p><span class="go">Open Stage 2 →</span></a>
-</div>
+<a class="card" href="pointwise.html"><div class="kicker">Per-input readings · probe B</div><h3>Does an input's share of the layer angle mark where two networks differ?</h3>
+<p>The angle between two layers is an average over probe inputs. Four seeds of a 160M language model on 4,000 tokens, ten ImageNet classifiers on
+2,000 images, against PNKA, Procrustes and neighbour overlap.</p><p><b>Result.</b> Not below the last block: with token-level effects cancelled the
+correlation with prediction difference is at most 0.07. At the last layer of ImageNet classifiers it is 0.15 for the walk and
+0.09 for pointwise CKA.</p><span class="go">Open the per-input readings →</span></a></div>
 <p class="measure">The language-model work (documents read by language models, over layers and token positions) has its own tab:
 <a href="lm.html">Viewer (LLMs)</a>.</p>
 </main>

@@ -1,0 +1,12 @@
+{"n": 4000, "seed": 0, "skip_docs": 0, "rules": ["ea100", "ea30"],
+ "models": [{"name": "160m-s1", "hf": "EleutherAI/pythia-160m-seed1"}, {"name": "160m-s2", "hf": "EleutherAI/pythia-160m-seed2"},
+            {"name": "160m-s3", "hf": "EleutherAI/pythia-160m-seed3"}, {"name": "160m-s4", "hf": "EleutherAI/pythia-160m-seed4"},
+            {"name": "70m-s1", "hf": "EleutherAI/pythia-70m-seed1"}, {"name": "70m-s2", "hf": "EleutherAI/pythia-70m-seed2"},
+            {"name": "410m-s1", "hf": "EleutherAI/pythia-410m-seed1", "batch": 32}, {"name": "410m-s2", "hf": "EleutherAI/pythia-410m-seed2", "batch": 32},
+            {"name": "160m-init0", "hf": "EleutherAI/pythia-160m", "init_seed": 0}, {"name": "160m-init1", "hf": "EleutherAI/pythia-160m", "init_seed": 1}],
+ "pairs": [["160m-s1", "160m-s2"], ["160m-s1", "160m-s3"], ["160m-s1", "160m-s4"], ["160m-s2", "160m-s3"], ["160m-s2", "160m-s4"], ["160m-s3", "160m-s4"],
+           ["160m-s1", "160m-s1"], ["160m-s2", "160m-s2"], ["160m-s3", "160m-s3"], ["160m-s4", "160m-s4"],
+           ["70m-s1", "70m-s2"], ["70m-s1", "70m-s1"], ["70m-s2", "70m-s2"],
+           ["410m-s1", "410m-s2"], ["410m-s1", "410m-s1"], ["410m-s2", "410m-s2"],
+           ["160m-init0", "160m-init1"], ["160m-init0", "160m-init0"], ["160m-s1", "160m-init0"],
+           ["70m-s1", "160m-s1"], ["160m-s1", "410m-s1"], ["70m-s1", "410m-s1"]]}

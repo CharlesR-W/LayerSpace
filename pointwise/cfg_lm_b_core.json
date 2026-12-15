@@ -1,0 +1,69 @@
+{
+ "n": 4000,
+ "seed": 1,
+ "skip_docs": 6000,
+ "rules": [
+  "ea100",
+  "ea30"
+ ],
+ "models": [
+  {
+   "name": "160m-s1",
+   "hf": "EleutherAI/pythia-160m-seed1"
+  },
+  {
+   "name": "160m-s2",
+   "hf": "EleutherAI/pythia-160m-seed2"
+  },
+  {
+   "name": "160m-s3",
+   "hf": "EleutherAI/pythia-160m-seed3"
+  },
+  {
+   "name": "160m-s4",
+   "hf": "EleutherAI/pythia-160m-seed4"
+  }
+ ],
+ "pairs": [
+  [
+   "160m-s1",
+   "160m-s2"
+  ],
+  [
+   "160m-s1",
+   "160m-s3"
+  ],
+  [
+   "160m-s1",
+   "160m-s4"
+  ],
+  [
+   "160m-s2",
+   "160m-s3"
+  ],
+  [
+   "160m-s2",
+   "160m-s4"
+  ],
+  [
+   "160m-s3",
+   "160m-s4"
+  ],
+  [
+   "160m-s1",
+   "160m-s1"
+  ],
+  [
+   "160m-s2",
+   "160m-s2"
+  ],
+  [
+   "160m-s3",
+   "160m-s3"
+  ],
+  [
+   "160m-s4",
+   "160m-s4"
+  ]
+ ]
+}

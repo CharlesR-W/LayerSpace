@@ -1441,12 +1441,12 @@ record: <a href="{REVIEWS_URL}">reviews/README.md</a>.</p></div>''')
     return pg
 
 
-def experiments_index():
+def experiments_index(extra=''):
     N = NUM
     pg = Page('experiments/index.html', 'LayerSpace: experiments', 'experiments', 'The two LayerSpace experiments: 23 ResNet-20s, and 23 vision networks (21 pretrained, two untrained controls).')
     pg.add(f'''<div class="kicker">Experiments</div><h1>Experiments</h1><p class="lede">Two experiments, run on 2026-12-03 with the protocol fixed in advance,
 and a viewer of all their layers. Each experiment page has every figure of its frozen figure list, the decisions taken on the owner's behalf, and the
-recorded deviations.</p>
+recorded deviations. A later experiment (2026-12-14) splits the layer angle by probe input and asks what an input's share tracks.</p>
 <div class="cards">
 <a class="card span" href="embedding.html"><div class="kicker">Viewer · both stages</div><h3>The layer map: every layer as a point</h3>
 <p>All 276 Stage 1 layers, all 399 Stage 2 layers, or all 675 together, in 2-D or 3-D by PCA, stress MDS, UMAP or the diffusion map, one line per
@@ -1461,7 +1461,7 @@ and three Gram-level baselines.</p><p><b>Result.</b> Trained twins sit about one
 <p>ResNets, ConvNeXts and ViTs trained with labels, DINO, SwAV, VICReg, MAE, DINOv2/v3 or CLIP, and two untrained controls; 399 layers at 224 px.</p>
 <p><b>Result.</b> Each trained network's nearest network shares its architecture type ({N['s2.nn.arch']} of {N['s2.nn.n']}) and almost always its training
 signal; untrained networks are far from all; the site rule moves the picture more than the probe.</p><span class="go">Open Stage 2 →</span></a>
-</div>
+{extra}</div>
 <p class="measure">The language-model work (documents read by language models, over layers and token positions) has its own tab:
 <a href="lm.html">Viewer (LLMs)</a>.</p>''')
     return pg
@@ -1794,8 +1794,10 @@ def main():
         shutil.copy(STATIC / f, DOCS / 'assets' / f)
     (DOCS / '.nojekyll').write_text('')
     import lm_page   # Stage 3 page and its viewer data (site/lm_page.py); gets this module so NUM is shared
-    pages = [stage1(), stage2(), embedding(), lm_page.page(sys.modules[__name__])]
-    pages = [overview(), method(), experiments_index()] + pages
+    import pointwise_page
+    pt, pt_card = pointwise_page.build(sys.modules[__name__])
+    pages = [stage1(), stage2(), embedding(), lm_page.page(sys.modules[__name__]), pt]
+    pages = [overview(), method(), experiments_index(pt_card)] + pages
     for p in pages:
         p.write()
     (Path(__file__).parent / 'numbers.json').write_text(json.dumps(NUM, indent=1, ensure_ascii=False) + '\n')

@@ -1,0 +1,69 @@
+{
+ "n": 4000,
+ "seed": 0,
+ "skip_docs": 0,
+ "rules": [
+  "ea100",
+  "ea30"
+ ],
+ "finetunes": [
+  {
+   "name": "ft-github-hi",
+   "hf": "EleutherAI/pythia-160m-seed1",
+   "subset": "Github",
+   "lr": 0.0001,
+   "steps": 200,
+   "skip_docs": 12000
+  },
+  {
+   "name": "ft-pubmed-hi",
+   "hf": "EleutherAI/pythia-160m-seed1",
+   "subset": "PubMed Abstracts",
+   "lr": 0.0001,
+   "steps": 200,
+   "skip_docs": 12000
+  }
+ ],
+ "models": [
+  {
+   "name": "160m-s1",
+   "hf": "EleutherAI/pythia-160m-seed1"
+  },
+  {
+   "name": "160m-s2",
+   "hf": "EleutherAI/pythia-160m-seed2"
+  },
+  {
+   "name": "ft-github-hi",
+   "hf": "EleutherAI/pythia-160m-seed1",
+   "ft": "ft-github-hi"
+  },
+  {
+   "name": "ft-pubmed-hi",
+   "hf": "EleutherAI/pythia-160m-seed1",
+   "ft": "ft-pubmed-hi"
+  }
+ ],
+ "pairs": [
+  [
+   "160m-s1",
+   "160m-s2"
+  ],
+  [
+   "160m-s1",
+   "ft-github-hi"
+  ],
+  [
+   "160m-s1",
+   "ft-pubmed-hi"
+  ],
+  [
+   "160m-s2",
+   "ft-github-hi"
+  ],
+  [
+   "160m-s2",
+   "ft-pubmed-hi"
+  ]
+ ]
+}

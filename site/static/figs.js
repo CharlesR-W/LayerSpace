@@ -1123,6 +1123,32 @@ function syncControls(fig) {
     const s = w.querySelector('select'); if (s) s.value = String(v);
   });
 }
+// ---------------------------------------------------------------- per-input readings page: titled line panels from one spec
+// d = {panels: [{title, xt: [tick labels], xlab, ylab, yrange?, series: [{name, y, lo?, hi?, col, dash?, eb?}], hlines?: [{y, text?, at?}]}], cols?, height?}
+function ptPanels(el, d) {
+  const t = TH(), cols = [t.S[0], t.S[1], t.S[2], t.S[3], t.S[4], t.S[5], t.neutral, t.ink2];
+  const cells = gridCells(el, d.panels.map(p => p.title), d.cols || d.panels.length);
+  d.panels.forEach((p, k) => {
+    const xs = p.xt.map((_, i) => i), tr = [];
+    p.series.forEach(s => {
+      const col = cols[s.col == null ? 0 : s.col];
+      if (s.lo && !s.eb) tr.push({x: xs.concat(xs.slice().reverse()), y: s.hi.concat(s.lo.slice().reverse()), type: 'scatter', mode: 'lines', fill: 'toself', fillcolor: col,
+        opacity: 0.16, line: {width: 0}, hoverinfo: 'skip', showlegend: false});
+      const tre = {x: xs, y: s.y, type: 'scatter', mode: s.eb ? 'markers' : 'lines+markers', name: s.name, line: {color: col, width: s.w || 2.2, dash: s.dash || 'solid'},
+        marker: {size: s.eb ? 9 : 5, color: col}, text: p.xt, hovertemplate: s.name + '<br>%{text}: %{y:.2f}<extra></extra>', connectgaps: false};
+      if (s.eb) tre.error_y = {type: 'data', symmetric: false, array: s.hi.map((v, i) => v - s.y[i]), arrayminus: s.y.map((v, i) => v - s.lo[i]), color: col, thickness: 1.6, width: 5};
+      tr.push(tre);
+    });
+    Plotly.react(cells[k], tr, L({height: d.height || 350, showlegend: (k === 0 || !!d.legendEach) && !d.nolegend, legend: {y: 1.32}, margin: {l: 58, r: 10, t: d.nolegend ? 16 : 76, b: 72},
+      shapes: (p.hlines || []).map(h => hline(h.y, -0.5, xs.length - 0.5, t.ink2, h.dash || 'dash')),
+      annotations: (p.hlines || []).filter(h => h.text).map(h => ({text: h.text, x: h.at == null ? 0 : h.at, y: h.y, xanchor: 'left', yanchor: 'bottom', showarrow: false,
+        font: {size: 10.5, color: t.ink2}})),
+      xaxis: AX({tickvals: xs, ticktext: p.xt, tickangle: p.tickangle == null ? -50 : p.tickangle, range: [-0.5, xs.length - 0.5], title: {text: p.xlab}}),
+      yaxis: AX({title: {text: p.ylab}, range: p.yrange})}), CONFIG);
+  });
+}
+['pt-main', 'pt-tracks', 'pt-ft', 'pt-vision', 'pt-smooth', 'pt-sign'].forEach(id => { FIG[id] = (el, d) => ptPanels(el, d); });
+
 function dataFor(id) {
   if (!(id in DATA)) {
     const node = document.getElementById('data-' + id);

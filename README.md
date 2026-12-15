@@ -18,6 +18,10 @@ their walks. Networks are built separately and only compared afterwards.
 | 2026-12-03 | Stage 2: `s2-inval-20261203-064914`, `s2-c10up-20261203-064915`, `s2-inval-pooled-20261203-064915`, `s2-joint-20261203-064916` | finished, no failed units |
 | 2026-12-14 | Stage 3 (two language models, `SPEC_LM.md`): pilot `lm-pilot-20261214-130138`, full run `lm-20261214-131136` (6 rosters, 17 layers x 64 positions x 2 models) | finished, no failed units; the full run's first Gram stage failed (GPU out of memory) and was resumed after a fix, see Deviations in `SPEC_LM.md`. Follow-up from saved per-input lengths (`analyse_lm.py --long-inputs`, no extra GPU): in OLMo-1B layers 2 to 15 one candidate token holds a median 19% to 95% of the activation length, which is why raw-activation CKA disagrees with the walk there |
 | 2026-12-14 | CKA baselines (unit-length and raw-activation) added to the four layer-map rosters: five `space_unit` calls, `runs/vision-cka-calls.json` | finished |
+| 2026-12-14 | Per-input readings, language models: `lm-pilot-2` (plumbing), `lm-a-1` (probe A, exploratory), `lm-b-1` (probe B, confirmation) | finished, no failed units |
+| 2026-12-14 | Per-input readings, image models: `ptv-20261214-161112` | finished |
+| 2026-12-14 | Per-input readings, fine-tune comparison: `lm-ft-4` (CPU; lr 1e-5 and 3e-5 with warmup) | finished, no failed units; the fine-tunes did not lower loss on their own source, so the planned test is reported as a description only |
+| 2026-12-14 | Not used: `lm-pilot-1`, `lm-b-2`, `lm-ft-3` (cancelled), `lm-ft-1` (deployed code had no fine-tune stage), `lm-ft-2` (lr 1e-4 without warmup damaged the model; kept as `results/pointwise-lm-ft-first.json`) | see SPEC_POINTWISE.md, Deviations |
 
 Spend on Modal for all of the above: $32.03 (billing report for app `crw-layerspace`, 2026-12-03: A10G $14.20,
 CPU $8.81, memory $9.01). Projected about $15; see the Deviations section of SPEC.md for why it was double.
@@ -30,6 +34,12 @@ Projected $8 to $10. Stage 3 results: `results/lm/<roster>.json` (keys in `resul
 Results: `results/c10-23.json` (Stage 1 headline), `results/c10-23-half*.json`, `results/*-18.json`,
 `results/s2-*.json` (Stage 2; keys in `results/README.md`). Regenerate with `analyse.py` and `analyse2.py` from
 runs fetched by `modal_run.py fetch`.
+
+Per-input readings (2026-12-14; spec `SPEC_POINTWISE.md`, code `pointwise/`, page `docs/experiments/pointwise.html`): Modal
+spend $8.81 (billing report for 2026-12-14: apps `crw-layerspace-pt` $3.98, `crw-layerspace-pt-cpu` $4.04,
+`crw-layerspace-ptv` $0.78), against $2 to $3 expected and a $6 upper bound in the spec; the excess is the fine-tune
+comparison, run three times and on CPU while the workspace's GPUs were held by other apps. Results:
+`results/pointwise-*.json` (keys in `results/README.md`).
 
 ## Layout
 

@@ -71,3 +71,52 @@ for n in pythia-1b olmo-1b; do for r in tok-prose-a tok-prose-b tok-code-a tok-c
 uv run python analyse_lm.py --long-inputs meta
 ```
 
+
+## Pointwise image-model results (`pointwise-vision.json`)
+
+Made by `pointwise/analyse_vision.py` from the Modal run `ptv-20261214-161112` (`pointwise/modal_vision.py`); per-image arrays are in `data/pointwise/vision/` (gitignored). Angles are in radians, J in nats, values rounded to four significant figures. Per-site lists are columnar: one list per quantity, indexed by site.
+
+| Key | Contents |
+|---|---|
+| `run`, `measures`, `n_images`, `notes` | Run id; the five measures (`ea100`, `ea30`, `knn15`, `knn100`, `cka`); probe sizes; definitions. |
+| `checks` | Recomputed logits against the stored logits Grams; mean b against the stored affinities. |
+| `stage1.pairs[]` | V1 twin pairs (same site in both): `L1` (Spearman of phi with J, partial given mean entropy, top-decile lift, \|Δloss\| Spearman, top-class AUC, mismatched, B-permuted and untrained controls) and `L2` (Spearman with C's loss for each C, loss quintiles with the adjacent-step yardstick). |
+| `stage2.pairs[]` | V2 supervised ImageNet pairs: `group`, `theta_ea100`, `rho_all_sites`, `endpoint_L1`, `map_ab`, `map_ba`, `endpoint_L2`, `map_ab_L2`. |
+| `stage2.groups` | The same per group (same family, convnet vs convnet, ViT vs ViT, convnet vs ViT). |
+| `loo[net][measure]` | Per site: walk-predicted loss against loss (`Ploss`: R² and Spearman), the permuted reference, and same-class walk mass against loss. |
+
+Regenerate: `uv run --with modal python pointwise/modal_vision.py fetch ptv-20261214-161112`, then `uv run python pointwise/analyse_vision.py data/pointwise/vision/ptv-20261214-161112`.
+
+## Pointwise language-model results (`pointwise-lm-{a,b}.json`, `pointwise-lm-posthoc-{a,b}.json`)
+
+Made by `pointwise/analyse_lm.py` (frozen before probe A was computed) and `pointwise/posthoc_lm.py` (written after) from the Modal runs `lm-a-1` (probe A, exploratory) and `lm-b-1` (probe B, confirmation; disjoint documents). Per-token arrays are in `data/pointwise/` (gitignored). Scores are oriented so that larger means more different; sites are 0 = embedding, 1..11 = after that block, 12 = after the final layer norm, 13 = the next-token distribution.
+
+| Key | Contents |
+|---|---|
+| `run`, `n`, `probe`, `labels`, `scores`, `midpoint` | Run id; probe size and how it was drawn; the eight per-token scores; the headline site fixed in advance. |
+| `models[m]` | Mean loss on the probe (`info`), number of sites, per-site walk statistics. |
+| `l1[pair][site][score]` | Seed pairs of the 160M model: Spearman of the score with the pair's prediction difference J (`rho_js`), the same given entropy (`partial_js`), hits in the top tenth (`hits_js`), and the shuffled and mismatched-pair references. |
+| `double_difference[]` | For each of the three pairings of four seeds: Spearman of x_AB + x_CD - x_AC - x_BD between score and J, per site and score. |
+| `l2`, `l3` | Score against a third seed's loss (quintiles); score against the other seed's loss. |
+| `l4[m]` | Leave-one-out prediction of a token's loss from its walk neighbours' loss: R² per site and rule, the permuted reference, entropy's Pearson². |
+| `other_pairs`, `init_vs_trained_js`, `between_sizes`, `cross`, `bootstrap_mid`, `examples`, `scatter` | 70M, 410M and untrained pairs; pairs across sizes; cross-pair check; bootstrap at the headline site; example tokens; one pair's per-token values. |
+| posthoc `rows[site][score]` | Mean, min and max over the six seed pairs of the Spearman of the score with third-seed loss (`rho_loss`), the same at equal entropy (`partial_loss_entropy`), with entropy (`rho_entropy`) and with in-probe copies of the current token (`rho_multiplicity`). |
+
+Regenerate: `uv run --with modal python pointwise/modal_lm.py fetch lm-b-1 data/pointwise`, then `uv run python pointwise/analyse_lm.py data/pointwise/lm-b-1 --out results/pointwise-lm-b.json` and `uv run python pointwise/posthoc_lm.py data/pointwise/lm-b-1 --out results/pointwise-lm-posthoc-b.json`.
+
+## Image-model double difference (`pointwise-vision-dd.json`)
+
+Made by `pointwise/vision_dd.py` from the per-image arrays of `ptv-20261214-161112`. `double_difference[measure]`: over all contrasts of four of the ten supervised ImageNet networks at their last layers, the Spearman of x_AB + x_CD - x_AC - x_BD between per-image score and J (mean, 5/50/95% quantiles, share positive). `paired_vs_ea100[measure]`: the walk's double difference minus that measure's, paired by contrast, with the range when each network is left out. `raw[measure]`: the uncorrected pairwise Spearman.
+
+## Fine-tune comparison (`pointwise-lm-ft.json`, `pointwise-lm-ft-first.json`)
+
+Made by `pointwise/analyse_ft.py` from `lm-ft-4` (and, for `-first`, from the unused run `lm-ft-2`). AUCs are the share of (member, non-member) token pairs ordered correctly, with scores oriented so that larger means more different.
+
+| Key | Contents |
+|---|---|
+| `base`, `ref`, `subsets`, `scores` | The model the copies started from, the other seed, probe tokens per Pile source, the scores. |
+| `finetunes[name]` | `spec` (source, learning rate, steps); `members`; `train_loss` (mean of the first and last 20 steps); `loss_gain` (base loss minus copy loss, on and off the source, so negative means the copy is worse); `js` (prediction change on and off the source, and its AUC); per site, the AUC of each score for source tokens against all others, with the base as reference (`direct`) and with the other seed (`via_ref`). |
+| `contrast[]` | For two copies at one learning rate: per site, the AUC of score(reference, plus) - score(reference, minus) for the plus copy's source tokens against the minus copy's; `js_auc` and `gain_auc` are the same for prediction change and loss gain. |
+| `seed_pair[source]` | The same AUC for the two seeds with no fine-tuning (a reference for how a source's tokens differ between seeds anyway). |
+
+Regenerate: `PT_DEVICE=cpu uv run --with modal python pointwise/modal_lm.py fetch lm-ft-4 data/pointwise`, then `uv run python pointwise/analyse_ft.py data/pointwise/lm-ft-4 --out results/pointwise-lm-ft.json`.

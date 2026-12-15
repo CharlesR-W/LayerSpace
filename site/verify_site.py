@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS, RES = ROOT / 'docs', ROOT / 'results'
 PAGES = [('overview', 'index.html'), ('method', 'method.html'), ('experiments', 'experiments/index.html'),
          ('stage1', 'experiments/stage1.html'), ('stage2', 'experiments/stage2.html'), ('embedding', 'experiments/embedding.html'),
-         ('lm', 'experiments/lm.html')]
+         ('lm', 'experiments/lm.html'),
+         ('pointwise', 'experiments/pointwise.html')]
 SESSION = f'ls-check-{os.getpid()}'   # per run: two agents verifying at once must not close each other's browser
 
 SETTLE = r'''async page => {

@@ -1,0 +1,12 @@
+{
+ "run": "smoke1",
+ "call_id": "fc-01M9VGETA96YQX8AP2JPWCZJVK",
+ "only": [
+  "logits s1",
+  "logits s2 r18-sup-tv1",
+  "pair s1 c10-s0 c10-s1",
+  "net s1 c10-s0"
+ ],
+ "launched": "Mon Dec 14 16:08:24 2026",
+ "gpu": "A10G"
+}

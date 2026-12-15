@@ -1,0 +1,7 @@
+{
+ "run_id": "lm-a-1",
+ "call_id": "fc-01M9VGKGSYRRJ2Y4TMSZBRJYJT",
+ "cfg": "pointwise/cfg_lm_a.json",
+ "gpu": "A10G",
+ "launched": "Mon Dec 14 16:10:58 2026"
+}

@@ -1,0 +1,4 @@
+{"n": 400, "seed": 0, "rules": ["ea100", "ea30"],
+ "models": [{"name": "70m-s1", "hf": "EleutherAI/pythia-70m-seed1"}, {"name": "70m-s2", "hf": "EleutherAI/pythia-70m-seed2"},
+            {"name": "160m-init0", "hf": "EleutherAI/pythia-160m", "init_seed": 0}],
+ "pairs": [["70m-s1", "70m-s2"], ["70m-s1", "70m-s1"], ["70m-s1", "160m-init0"]]}

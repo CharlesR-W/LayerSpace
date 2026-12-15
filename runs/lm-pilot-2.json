@@ -1,0 +1,7 @@
+{
+ "run_id": "lm-pilot-2",
+ "call_id": "fc-01M9VGKQKFH9RM4D5E56KX3MQZ",
+ "cfg": "pointwise/cfg_lm_pilot2.json",
+ "gpu": "A10G",
+ "launched": "Mon Dec 14 16:11:05 2026"
+}
