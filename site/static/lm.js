@@ -13,7 +13,7 @@
 'use strict';
 
 const LM_ANG = Math.PI / 2;
-const LM_K = 5;                                    // nearest points listed per model for a selection
+const LM_K = 10;                                   // nearest readings listed and ringed for the reading in view
 const LM_B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
 const LM_GNAME = {ea50: 'walk', cka: 'unit-length CKA', cka_raw: 'raw-activation CKA'};
 const LM_LAYOUTS = [['mds', 'stress MDS'], ['umap', 'UMAP'], ['pca', 'PCA']];
@@ -126,7 +126,11 @@ function lmDec(s, S, T) {   // nearest-answer string -> Int16Array (S * T, -1 = 
   return o;
 }
 
-/* ----------------------------------------------------------------------- the viewer */
+/* ----------------------------------------------------------------------- the viewer: pick a reading, see the rest
+   One grid per sheet (layer up, viewer position across) shades every reading by its true angle to one reading: the one under the
+   pointer, else the pinned one (V.sel, a star). The other shadings are the step into each reading (one layer, one token) and the angle
+   to the pinned sheet's reading at the same place. Below: a ruler of the pinned reading's neighbours, its 10 nearest readings, and the
+   same readings laid out as a map. Two sheets in detail (nearest-layer maps) sit in a closed section at the end. */
 
 function lmVer(V) { return V.cor ? 'cor' : 'raw'; }
 function lmLayKey(V) { return (V.cor && V.lay === 'pca' ? 'mds' : V.lay) + V.D; }
@@ -134,72 +138,153 @@ function lmPname(man, R, p) {
   const t = R.pos[R.vi[p]], pc = R.J.pieces && R.J.pieces[t] != null ? ` “${lmPiece(R.J.pieces[t])}”` : '';
   return `${lmName(man, R.si[p])} · layer ${R.li[p]} · position ${t + 1}${pc}`;
 }
+function lmChip(k) { const [, type, doc] = k.split('-'); return type + (doc ? ' ' + (doc === 'a' ? 1 : 2) : ''); }
+const LM_SHOW = [['from', '★ the pinned reading'], ['lay', 'the layer below'], ['tok', 'the previous token'], ['cross', 'the pinned model, same place']];
+const LM_LINES = [['col', 'the pinned position through depth'], ['row', 'the pinned layer along the text'], ['sheet', 'every line'], ['none', 'none']];
+
+function lmU(R, g, a) {   // the angle blocks of sheet a against every sheet, or null until all are here
+  const U = {};
+  for (let b = 0; b < R.M; b++) { const u = lmHave(lmBlockName(R, g, a, b)); if (!u) return null; U[b] = u; }
+  return U;
+}
+function lmNeed(el, man, R, g, a) {   // fetch sheet a's blocks, then draw again
+  const names = Array.from({length: R.M}, (_, b) => lmBlockName(R, g, a, b));
+  const tag = names.join(); el.__lmWait = el.__lmWait || new Set();
+  if (el.__lmWait.has(tag)) return;
+  el.__lmWait.add(tag);
+  Promise.all(names.map(n => lmGet(man, n, 'u8'))).then(() => { el.__lmWait.delete(tag); const W = el.__V; if (W.roster === R.key && W.geom === g) lmRender(el, man, true); })
+    .catch(e => { el.__lmWait.delete(tag); console.error(e); });
+}
+function lmFocus(R, V) {   // the reading everything is measured from: the hovered one when its blocks are here, else the pinned one
+  return V.show === 'from' && V.hov != null && lmU(R, V.geom, R.si[V.hov]) ? V.hov : V.sel;
+}
+function lmTh(R, Ly, U, p, q, cor) { return lmAng(lmAff(R, Ly, U[R.si[q]], lmRep(R, p), lmRep(R, q), cor)); }   // U: blocks of p's sheet
+function lmRef(R, V) { const E = R.J.removed && R.J.removed[V.geom] && R.J.removed[V.geom].E_median; return V.cor || E == null ? null : lmAng(E); }
+function lmQ99(v) { v.sort((a, b) => a - b); return Math.min(LM_ANG, Math.max(0.1, Math.ceil((v[Math.floor(0.99 * (v.length - 1))] || LM_ANG) * 20) / 20)); }
+function lmFromCap(R, V) {   // colour-scale top for angles to one reading: 99th percentile of the stored sample of pairs, at most the chance angle
+  const k = 'f' + V.geom + lmVer(V); R.cap = R.cap || {};
+  if (R.cap[k] == null) {
+    const th = R.J.scatter && R.J.scatter.theta && R.J.scatter.theta[lmVer(V)], v = [];
+    if (th) for (const s of Object.values(th)) for (const x of (s[V.geom] || [])) if (x != null && isFinite(x)) v.push(x);
+    let cap = v.length ? lmQ99(v) : LM_ANG;
+    const ref = lmRef(R, V); if (ref != null) cap = Math.min(cap, Math.ceil(ref * 20) / 20);
+    R.cap[k] = cap;
+  }
+  return R.cap[k];
+}
+function lmStepCap(R, V) {   // one scale for the depth and token steps
+  const k = 's' + V.geom + lmVer(V); R.cap = R.cap || {};
+  if (R.cap[k] == null) { const G = R.J.grids[V.geom][lmVer(V)], v = [];
+    for (const A of [G.layer_step, G.token_step]) for (const x of A.flat(3)) if (x != null && isFinite(x)) v.push(x);
+    R.cap[k] = lmQ99(v); }
+  return R.cap[k];
+}
+function lmCap(R, V) { return V.show === 'lay' || V.show === 'tok' ? lmStepCap(R, V) : lmFromCap(R, V); }
+function lmShade(v, cap) { return lmRamp(seq(), 1 - Math.min(v, cap) / cap); }
+function lmCellVal(R, Ly, V, Us, p, F, UF) {   // the value shaded at reading p (null: none), and whether it is off target; F, UF: the focus and its blocks
+  const a = R.si[p], l = R.li[p], t = R.pos[R.vi[p]], G = R.J.grids[V.geom][lmVer(V)];
+  if (V.show === 'lay') return [l > 0 ? G.layer_step[a][l - 1][t] : null, R.off[p]];
+  if (V.show === 'tok') return [t > 0 ? G.token_step[a][l][t - 1] : null, R.off[p]];
+  if (V.show === 'cross') { const b = R.si[V.sel], q = R.idx(b, l, R.vi[p]); return a === b || !Us ? [null, R.off[p]] : [lmTh(R, Ly, Us, q, p, V.cor), R.off[p] || R.off[q]]; }
+  return [UF ? lmTh(R, Ly, UF, F, p, V.cor) : null, R.off[p]];
+}
+function lmNearAll(R, Ly, U, F, cor, k) {   // the k nearest on-target readings of any sheet
+  const out = [];
+  for (let b = 0; b < R.M; b++) out.push(...lmNearest(R, Ly, U[b], F, b, cor));
+  return out.sort((x, y) => x[0] - y[0] || x[1] - y[1]).slice(0, k);
+}
 
 FIG['lm-map'] = (el, man) => {
   let V = el.__V;
   if (!V) {
-    const narrow = window.innerWidth < 760, pr = man.pair || [0, 1];
-    V = el.__V = {roster: man.all.find(k => man.rosters[k]), geom: 'ea50', cor: false, A: pr[0], B: pr[1],
-      drawn: man.sheets.map((_, a) => a === pr[0] || a === pr[1]), mode: 'row', l: 8, v: 0, lay: 'mds', D: narrow ? 2 : 3, col: 'sheet',
-      sel: null, hov: null, play: null, u: null, peek: null, cam: lmCam(28, -60, 1.5)};
+    const pr = man.pair || [0, 1];
+    V = el.__V = {roster: man.all.find(k => man.rosters[k]), geom: 'ea50', cor: false, show: 'from', lines: 'col', lay: 'umap', D: 2, col: 'sheet',
+      drawn: man.sheets.map(() => true), A: pr[0], B: pr[1], sel: null, at: null, hov: null, cam: lmCam(28, -60, 1.5)};
     lmBuild(el, man, V);
   }
   lmRender(el, man);
 };
 
+function lmProbeCards(man) {
+  const ex = man.ex || {}, N = Number(man.N).toLocaleString('en');
+  const tk = (s, on) => `<span class="tk${on ? ' on' : ''}">${lmPiece(s)}</span>`;
+  const chips = kind => man.all.filter(k => k.startsWith(kind + '-') && man.rosters[k]).map(k =>
+    `<button type="button" class="pchip" data-key="${k}" title="${lmEsc(man.rosters[k].lab)}">${lmChip(k)}</button>`).join('');
+  const tok = ex.tok ? ex.tok.cands.map(c => `<div class="row">${ex.tok.prefix.map(p => tk(p)).join('')}${tk(c, true)}</div>`).join('') : '';
+  // no stored document text for the document probe: blank token boxes, the read position dark
+  const doc = [0, 1, 2].map(() => `<div class="row">${[0, 1, 2, 3, 4].map(i => `<span class="tk blank${i === 3 ? ' on' : ''}"></span>`).join('')}<span class="tk more">…</span></div>`).join('');
+  return `<div class="lmcard" data-kind="tok" tabindex="0" role="button"><div class="cd">${tok}<div class="row more">… ${N} candidates in the dark place</div></div>
+<div class="ct"><div class="ch">One document, ${N} candidate tokens</div>
+<div class="cn">A reading is how the model arranges ${N} candidate tokens, each put in turn at that position after the document's own text.</div>
+<div class="cc">${chips('tok')}</div></div></div>
+<div class="lmcard" data-kind="doc" tabindex="0" role="button"><div class="cd">${doc}<div class="row more">… ${N} documents, read at the dark position</div></div>
+<div class="ct"><div class="ch">${N} documents, one position</div>
+<div class="cn">A reading is how the model arranges ${N} documents, each read up to that position. Their average is subtracted, so a position signal shared by all documents is not seen: a blue column means the documents are rearranged by each new token.</div>
+<div class="cc">${chips('doc')}</div></div></div>`;
+}
+
 function lmBuild(el, man, V) {
   const seg = (k, opts) => `<span class="seg" role="group" data-k="${k}">` + opts.map(([v, lab]) => `<button type="button" data-v="${v}">${lab}</button>`).join('') + '</span>';
   const ctl = (lab, body) => `<span class="ctl"><label>${lab}</label>${body}</span>`;
-  const ros = man.all.filter(k => man.rosters[k]).map(k => `<option value="${k}">${lmEsc(man.rosters[k].lab)}</option>`).join('');
   const sh = man.sheets.map((_, a) => `<option value="${a}">${lmEsc(lmName(man, a))}</option>`).join('');
   el.innerHTML = `<div class="lmwrap">
-<div class="controls lmdata">${ctl('Text', `<select class="ros" aria-label="Text">${ros}</select>`)}
+<div class="lmprobes" role="group" aria-label="Probe">${lmProbeCards(man)}</div>
+<div class="controls lmdata">${ctl('Shade each reading by its angle to', seg('show', LM_SHOW))}
 ${ctl('Distance', seg('geom', [['ea50', 'walk'], ['cka', 'unit-length CKA'], ['cka_raw', 'raw-activation CKA']]))}
 <label class="chk lmcor"><input type="checkbox" class="cor"> subtract the chance level</label></div>
-<div class="lmsheets" role="group" aria-label="Models drawn"><span class="lab">Models drawn</span>${man.sheets.map((_, a) =>
-    `<button type="button" class="sheet" data-a="${a}" aria-pressed="false"><i class="sym ${lmSymCls(man, a)}"></i>${lmEsc(lmName(man, a))}</button>`).join('')}</div>
-<div class="lmstripwrap"><div class="lmstriplab"></div><div class="lmstrip" role="group" aria-label="Positions of the document"></div></div>
-<div class="lmmode">${seg('mode', [['sheet', 'Whole sheets'], ['row', 'One layer along the document'], ['col', 'One position through depth']])}
-<div class="lmsl lrow"><label>Layer <input type="range" class="ls" min="0" max="16" step="1"><output class="ol"></output></label></div>
-<div class="lmsl lcol"><label>Position <input type="range" class="tp" min="0" max="0" step="1"><output class="ot"></output></label></div>
-<button type="button" class="play" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4.5 2.8v10.4l8.8-5.2z"/><path class="i-pause" d="M4 3h2.8v10H4zM9.2 3H12v10H9.2z"/></svg><span></span></button></div>
-<div class="lmpanel"><div class="lmplot"></div><div class="lmfid"></div></div>
-<div class="lmlegend"></div>
-<div class="controls lmpic">${ctl('Layout', seg('lay', LM_LAYOUTS))}${ctl('View', seg('D', [['3', '3-D'], ['2', '2-D']]))}
-${ctl('Colour', '<select class="colsel" aria-label="Colour">' + LM_COLOURS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('') + '</select>')}</div>
+<div class="lmstripwrap"><span class="lmstriplab">The document</span><div class="lmstrip" role="group" aria-label="Positions of the document"></div></div>
+<div class="lmgrids"></div>
+<div class="lmscale"></div>
 <div class="lmread" aria-live="polite"></div>
-<div class="lmsel"></div>
-<div class="lmpair"><div class="lmpairhead"><b>Two models in detail</b>${ctl('Model', `<select class="pa" aria-label="First model">${sh}</select>`)}
-${ctl('against', `<select class="pb" aria-label="Second model">${sh}</select>`)}</div>
-<div class="lmnear"></div><div class="lmheat"></div></div></div>`;
-  const go = (light) => lmRender(el, man, light);
+<div class="lmlower"><div class="lmmapcol"><div class="lmh">The same readings as a map: close in angle is drawn close</div>
+<div class="lmplot"></div><div class="lmfid"></div><div class="lmlegend"></div>
+<details class="lmopts"><summary>Map options</summary>
+<div class="lmsheets" role="group" aria-label="Models on the map"><span class="lab">Models on the map</span>${man.sheets.map((_, a) =>
+    `<button type="button" class="sheet" data-a="${a}" aria-pressed="false"><i class="sym ${lmSymCls(man, a)}"></i>${lmEsc(lmName(man, a))}</button>`).join('')}</div>
+<div class="controls lmpic">${ctl('Lines', seg('lines', LM_LINES))}${ctl('Layout', seg('lay', LM_LAYOUTS))}${ctl('View', seg('D', [['2', '2-D'], ['3', '3-D']]))}
+${ctl('Colour', '<select class="colsel" aria-label="Colour">' + [...LM_COLOURS, ['sel', 'angle to ★, as the grids']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('') + '</select>')}</div></details></div>
+<div class="lmside"><div class="lmruler"></div><div class="lmsel"></div></div></div>
+<details class="lmpair"><summary>Two models in detail: where each layer's nearest reading sits in the other</summary>
+<div class="lmpairhead">${ctl('Model', `<select class="pa" aria-label="First model">${sh}</select>`)}${ctl('against', `<select class="pb" aria-label="Second model">${sh}</select>`)}</div>
+<div class="lmnear"></div></details></div>`;
+  const go = () => { V.hov = null; lmRender(el, man); };
   el.querySelectorAll('.seg[data-k] button').forEach(b => {
     b.onclick = () => {
       const k = b.parentElement.dataset.k; let v = b.dataset.v;
       if (b.disabled) return;
       if (k === 'D') v = Number(v);
       if (V[k] === v) return;
-      lmStop(el, V); V[k] = v; go();
+      V[k] = v; go();
     };
   });
-  el.querySelector('.ros').onchange = e => { lmStop(el, V); V.roster = e.target.value; V.sel = null; V.hov = null; go(); };
   el.querySelector('.cor').onchange = e => { V.cor = e.target.checked; if (V.cor && V.lay === 'pca') V.lay = 'mds'; go(); };
-  el.querySelectorAll('.lmsheets .sheet').forEach(b => {
-    b.onclick = () => { const a = Number(b.dataset.a); V.drawn[a] = !V.drawn[a]; if (!V.drawn.some(x => x)) V.drawn[a] = true;
-      if (V.sel != null && !V.drawn[R_sheet(V.sel)]) V.sel = null; lmStop(el, V); go(); };
-  });
-  const R_sheet = p => { const R = lmRoster(V.roster); return R ? R.si[p] : -1; };
   el.querySelector('.colsel').onchange = e => { V.col = e.target.value; go(); };
-  const ls = el.querySelector('.ls'), tp = el.querySelector('.tp');
-  ls.oninput = () => { lmStop(el, V); V.l = Number(ls.value); go(true); };
-  tp.oninput = () => { lmStop(el, V); V.v = Number(tp.value); go(true); };
-  el.querySelector('.play').onclick = () => { if (V.play) lmStop(el, V); else lmStart(el, man, V); };
+  el.querySelectorAll('.lmsheets .sheet').forEach(b => {
+    b.onclick = () => { const a = Number(b.dataset.a); V.drawn[a] = !V.drawn[a]; if (!V.drawn.some(x => x)) V.drawn[a] = true; go(); };
+  });
+  const pick = key => {   // another probe: keep the pinned sheet, layer and position
+    if (!man.rosters[key] || key === V.roster) return;
+    const R = lmRoster(V.roster);
+    if (R && V.sel != null) V.at = [R.si[V.sel], R.li[V.sel], R.pos[R.vi[V.sel]]];
+    V.roster = key; V.sel = null; V.hov = null; lmRender(el, man);
+  };
+  el.querySelectorAll('.pchip').forEach(b => { b.onclick = ev => { ev.stopPropagation(); pick(b.dataset.key); }; });
+  el.querySelectorAll('.lmcard').forEach(c => {
+    const choose = () => {
+      const kind = c.dataset.kind; if (man.rosters[V.roster].kind === kind) return;
+      const type = man.rosters[V.roster].type, ks = man.all.filter(k => man.rosters[k] && man.rosters[k].kind === kind);
+      pick(ks.find(k => man.rosters[k].type === type) || ks[0]);
+    };
+    c.onclick = choose; c.onkeydown = e => { if (e.target === c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(); } };
+  });
   const pa = el.querySelector('.pa'), pb = el.querySelector('.pb');
-  pa.onchange = () => { const a = Number(pa.value); if (a === V.B) V.B = V.A; V.A = a; go(); };
-  pb.onchange = () => { const b = Number(pb.value); if (b === V.A) V.A = V.B; V.B = b; go(); };
+  pa.onchange = () => { const a = Number(pa.value); if (a === V.B) V.B = V.A; V.A = a; lmPairDraw(el, man, true); };
+  pb.onchange = () => { const b = Number(pb.value); if (b === V.A) V.A = V.B; V.B = b; lmPairDraw(el, man, true); };
+  el.querySelector('.lmpair').addEventListener('toggle', () => lmPairDraw(el, man, true));
+  if (window.ResizeObserver) { let w = el.clientWidth; new ResizeObserver(() => { if (Math.abs(el.clientWidth - w) > 8) { w = el.clientWidth; lmRender(el, man); } }).observe(el); }
 }
 
-function lmSync(el, man, V, R) {   // control states from V
+function lmSync(el, man, V) {   // control states from V
   const t = TH();
   el.querySelectorAll('.seg[data-k]').forEach(s => {
     const k = s.dataset.k;
@@ -210,297 +295,389 @@ function lmSync(el, man, V, R) {   // control states from V
       b.disabled = dis; b.title = dis ? 'PCA needs the raw table of affinities; the corrected angles are laid out by MDS and UMAP only' : '';
     });
   });
-  el.querySelector('.ros').value = V.roster;
+  const kind = man.rosters[V.roster].kind;
+  el.querySelectorAll('.lmcard').forEach(c => { const on = c.dataset.kind === kind; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
+  el.querySelectorAll('.pchip').forEach(b => { const on = b.dataset.key === V.roster; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
   el.querySelector('.cor').checked = V.cor;
   el.querySelector('.colsel').value = V.col;
   el.querySelectorAll('.lmsheets .sheet').forEach(b => { const a = Number(b.dataset.a), on = V.drawn[a];
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.querySelector('i').style.setProperty('--c', lmCol(man, t, a)); });
-  el.querySelector('.lrow').hidden = V.mode !== 'row';
-  el.querySelector('.lcol').hidden = V.mode !== 'col';
-  const pl = el.querySelector('.play');
-  pl.hidden = V.mode === 'sheet';
-  pl.querySelector('span').textContent = V.play ? 'Pause' : V.mode === 'row' ? 'Play along the document' : 'Play through depth';
-  pl.classList.toggle('on', !!V.play); pl.setAttribute('aria-pressed', !!V.play);
-  const ls = el.querySelector('.ls'), tp = el.querySelector('.tp');
-  ls.value = V.l; el.querySelector('.ol').textContent = V.l;
-  if (R) { tp.max = R.Tv - 1; tp.value = V.v; el.querySelector('.ot').textContent = `${R.pos[V.v] + 1} of ${R.T}`; }
   el.querySelector('.pa').value = V.A; el.querySelector('.pb').value = V.B;
 }
 
-function lmBlocks(R, V) {   // the angle blocks a selection needs (its sheet against every drawn sheet), or null while loading
-  if (V.sel == null) return null;
-  const a = R.si[V.sel], U = {};
-  for (let b = 0; b < R.M; b++) if (V.drawn[b] || b === a) { const u = lmHave(lmBlockName(R, V.geom, a, b)); if (!u) return null; U[b] = u; }
-  return U;
+function lmHover(el, man, p) {   // preview: measure everything from p until the pointer leaves
+  const V = el.__V; if (V.hov === p) return;
+  V.hov = p;
+  cancelAnimationFrame(el.__lmRaf); el.__lmRaf = requestAnimationFrame(() => lmRender(el, man, true));
+}
+function lmPin(el, man, p) { const V = el.__V; V.sel = p; V.hov = null; cancelAnimationFrame(el.__lmRaf); lmRender(el, man, true); }
+
+function lmDefaultPin(R, V) {   // Pythia-1B (the first sheet), layer 8, a middle drawn position; or the place pinned in the last probe
+  let [a, l, t] = V.at || [0, Math.min(8, R.S - 1), R.pos[Math.floor((R.Tv - 1) / 2)]];
+  let v = R.vOf[t]; if (v < 0) v = R.pos.reduce((b, x, i) => Math.abs(x - t) < Math.abs(R.pos[b] - t) ? i : b, 0);
+  if (!V.at) { const ok = k => !R.off[R.idx(a, l, k)]; if (!ok(v)) { for (let d = 1; d < R.Tv; d++) { if (v + d < R.Tv && ok(v + d)) { v += d; break; } if (v - d >= 0 && ok(v - d)) { v -= d; break; } } } }
+  V.at = null;
+  return R.idx(Math.min(a, R.M - 1), Math.min(l, R.S - 1), v);
 }
 
-function lmRender(el, man, light) {   // light: only the overlays, grid marks and strip changed
+function lmRender(el, man, light) {   // light: only the reading everything is measured from changed
   const V = el.__V, g = V.geom, key = V.roster;
-  const R = lmRoster(key), layName = `${key}.${g}.lay.json`, Ly = lmHave(layName);
-  lmSync(el, man, V, R);
+  const R = lmRoster(key), layName = `${key}.${g}.lay.json`, Ly = lmHave(layName), wrap = el.querySelector('.lmwrap');
+  lmSync(el, man, V);
   const gd = el.querySelector('.lmplot');
   if (!R || !Ly) {
-    if (!gd.querySelector('.main-svg')) Plotly.newPlot(gd, [], L({height: 420, xaxis: {visible: false}, yaxis: {visible: false},
+    wrap.classList.add('loading');
+    if (!gd.querySelector('.main-svg')) Plotly.newPlot(gd, [], L({height: 360, xaxis: {visible: false}, yaxis: {visible: false},
       annotations: [{text: 'Loading the readings…', showarrow: false, font: {size: 14, color: TH().muted}}]}), Object.assign({}, CONFIG, {displayModeBar: false}));
     Promise.all([lmGet(man, key + '.json'), lmGet(man, layName)]).then(() => { if (el.__V.roster === key && el.__V.geom === g) lmRender(el, man); })
       .catch(e => { console.error(e); Plotly.relayout(gd, {annotations: [{text: 'Could not load these readings: ' + lmEsc(e.message), showarrow: false}]}); });
     return;
   }
-  if (V.v >= R.Tv) V.v = R.Tv - 1;
-  if (V.l >= R.S) V.l = R.S - 1;
-  const U = lmBlocks(R, V);
-  if (V.sel != null && !U) {
-    const a = R.si[V.sel], sel = V.sel, need = [];
-    for (let b = 0; b < R.M; b++) if (V.drawn[b] || b === a) need.push(lmGet(man, lmBlockName(R, g, a, b), 'u8'));
-    Promise.all(need).then(() => { const W = el.__V; if (W.sel === sel && W.geom === g && W.roster === key) lmRender(el, man); }).catch(e => console.error(e));
-  }
-  lmSync(el, man, V, R);
+  if (V.sel == null || V.sel >= R.n) V.sel = lmDefaultPin(R, V);
+  if (V.hov != null && V.hov >= R.n) V.hov = null;
+  const Us = lmU(R, g, R.si[V.sel]);
+  if (!Us) { wrap.classList.add('loading'); lmNeed(el, man, R, g, R.si[V.sel]); if (!el.querySelector('.lmgrids .lmg')) return; }
+  else wrap.classList.remove('loading');
+  if (V.hov != null && V.show === 'from' && !lmU(R, g, R.si[V.hov])) lmNeed(el, man, R, g, R.si[V.hov]);
+  const sig = [key, g, V.cor, V.lay, V.D, V.col, V.lines, V.drawn.join(), V.show, TH().dark, el.clientWidth, !!Us].join('|');
+  if (gd.dataset.sig !== sig) light = false;
   lmStrip(el, man, R, V);
-  const sig = [key, g, V.cor, V.lay, V.D, V.drawn.join(), V.col, V.sel, !!U, V.mode, TH().dark].join('|');
-  if (!light || gd.dataset.sig !== sig) {
+  if (!light) {
     gd.dataset.sig = sig;
-    lmPanel(el, man, R, Ly, U, V);
+    lmGrids(el, man, R, Ly, V);
+    lmPanel(el, man, R, Ly, V);
     lmLegend(el, man, R, V);
-    lmSelBox(el, man, R, Ly, U, V);
-  } else lmOverlays(el, man, R, Ly, V);
-  lmPair(el, man, R, V, !light);
-  lmHeatMarks(el, R, V);
+  } else { lmGridPaint(el, R, Ly, V); lmMapLight(el, man, R, Ly, V); }
+  lmGridMarks(el, R, Ly, V);
+  lmScale(el, man, R, V);
+  lmRead(el, man, R, Ly, V);
+  if (lmU(R, g, R.si[lmFocus(R, V)])) { lmRuler(el, man, R, Ly, V); lmSelBox(el, man, R, Ly, V); }
+  if (!light) lmPairDraw(el, man, false);
 }
 
-function lmPanel(el, man, R, Ly, U, V) {
+/* ----------------------------------------------------------------------- the grids (layer by position, one per sheet) */
+
+function lmGrids(el, man, R, Ly, V) {
+  const box = el.querySelector('.lmgrids'), t = TH(), {S, Tv} = R;
+  const sig = [R.key, box.clientWidth, t.dark].join('|');
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.innerHTML = R.J.sheets.map((_, a) => `<div class="lmg" data-a="${a}"><div class="gt"><b style="color:${lmCol(man, t, a)}">${lmEsc(lmName(man, a))}</b></div>` +
+      `<div class="gc"><canvas class="cv"></canvas><canvas class="mk" role="img" aria-label="${lmEsc(lmName(man, a))}: ${S} layers by ${Tv} positions"></canvas></div></div>`).join('');
+    const dpr = window.devicePixelRatio || 1;
+    box.querySelectorAll('.lmg').forEach(G => {
+      const a = Number(G.dataset.a), gc = G.querySelector('.gc'), cv = G.querySelector('.cv'), mk = G.querySelector('.mk');
+      const W = Math.max(200, gc.clientWidth), padL = 34, padR = 4, padT = 6, padB = 32;
+      const cw = (W - padL - padR) / Tv, ch = Math.max(6, Math.min(14, Math.round(cw * 0.8))), H = padT + S * ch + padB;
+      for (const c of [cv, mk]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
+      gc.style.height = H + 'px';
+      gc.__geo = {W, H, padL, padT, cw, ch, dpr};
+      const cell = ev => { const r = mk.getBoundingClientRect(), v = Math.floor((ev.clientX - r.left - padL) / cw), l = S - 1 - Math.floor((ev.clientY - r.top - padT) / ch);
+        return v < 0 || v >= Tv || l < 0 || l >= S ? null : R.idx(a, l, v); };
+      mk.onmousemove = ev => { const p = cell(ev); mk.style.cursor = p == null ? 'default' : 'pointer'; lmHover(el, man, p); };
+      mk.onmouseleave = () => lmHover(el, man, null);
+      mk.onclick = ev => { const p = cell(ev); if (p != null) lmPin(el, man, p); };
+    });
+  }
+  lmGridPaint(el, R, Ly, V);
+}
+function lmGridPaint(el, R, Ly, V) {   // the cells and the axes
+  const t = TH(), {S, Tv} = R, cap = lmCap(R, V), Us = lmU(R, V.geom, R.si[V.sel]), F = lmFocus(R, V), UF = lmU(R, V.geom, R.si[F]);
+  const font = '11px ' + (getComputedStyle(el.querySelector('.lmwrap')).fontFamily || 'sans-serif');
+  el.querySelectorAll('.lmgrids .lmg').forEach(G => {
+    const a = Number(G.dataset.a), o = G.querySelector('.gc').__geo, x = G.querySelector('.cv').getContext('2d');
+    const {W, H, padL, padT, cw, ch, dpr} = o, gap = cw >= 6 ? 1 : 0;
+    x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+    for (let l = 0; l < S; l++) for (let v = 0; v < Tv; v++) {
+      const p = R.idx(a, l, v), x0 = padL + v * cw, y0 = padT + (S - 1 - l) * ch, [val, off] = lmCellVal(R, Ly, V, Us, p, F, UF);
+      x.fillStyle = val == null ? t.soft || t.surface : lmShade(val, cap);
+      x.fillRect(x0, y0, cw - gap, ch - gap);
+      if (off) { x.fillStyle = t.surface; x.globalAlpha = 0.55; x.fillRect(x0, y0, cw - gap, ch - gap); x.globalAlpha = 1;
+        x.strokeStyle = lmMix(t.ink2, t.ink2, 0, 0.55); x.lineWidth = 1; x.beginPath(); x.moveTo(x0, y0 + ch - gap); x.lineTo(x0 + cw - gap, y0); x.stroke(); }
+    }
+    x.fillStyle = t.ink2; x.font = font; x.textBaseline = 'middle'; x.textAlign = 'right';
+    for (let l = 0; l < S; l += 4) x.fillText(String(l), padL - 8, padT + (S - 1 - l) * ch + ch / 2);
+    x.textAlign = 'center'; x.textBaseline = 'top';
+    const step = [1, 2, 4, 8, 16].find(k => k * cw >= 30) || 16;
+    for (let v = 0; v < Tv; v += step) x.fillText(String(R.pos[v] + 1), padL + v * cw + cw / 2, padT + S * ch + 6);
+    x.fillStyle = t.muted; x.fillText('position →', padL + Tv * cw / 2, padT + S * ch + 19);
+    x.save(); x.translate(8, padT + S * ch / 2); x.rotate(-Math.PI / 2); x.textBaseline = 'middle'; x.fillText('layer →', 0, 0); x.restore();
+  });
+}
+function lmGridMarks(el, R, Ly, V) {   // ★ the pinned reading, an outline on the hovered one, ○ the nearest reading in each other sheet
+  const t = TH(), {S} = R, F = lmFocus(R, V), U = V.show === 'from' ? lmU(R, V.geom, R.si[F]) : null;
+  const near = {};
+  if (U) for (let b = 0; b < R.M; b++) if (b !== R.si[F]) { const n = lmNearest(R, Ly, U[b], F, b, V.cor)[0]; if (n) near[b] = n[1]; }
+  const A = V.hov != null ? V.hov : V.sel;
+  el.querySelectorAll('.lmgrids .lmg').forEach(G => {
+    const a = Number(G.dataset.a), o = G.querySelector('.gc').__geo, x = G.querySelector('.mk').getContext('2d');
+    const {W, H, padL, padT, cw, ch, dpr} = o, gap = cw >= 6 ? 1 : 0;
+    x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+    const cx = p => padL + R.vi[p] * cw + (cw - gap) / 2, cy = p => padT + (S - 1 - R.li[p]) * ch + (ch - gap) / 2;
+    x.fillStyle = t.ink;   // gutter ticks at the row and column of the reading in view, on every grid
+    x.beginPath(); x.moveTo(padL - 1, cy(A)); x.lineTo(padL - 6, cy(A) - 3.5); x.lineTo(padL - 6, cy(A) + 3.5); x.fill();
+    x.beginPath(); x.moveTo(cx(A), padT + S * ch); x.lineTo(cx(A) - 3.5, padT + S * ch + 5); x.lineTo(cx(A) + 3.5, padT + S * ch + 5); x.fill();
+    if (near[a] != null) { const r = Math.max(4, Math.min(cw, ch) / 2 + 1.5), p = near[a];
+      x.strokeStyle = t.surface; x.lineWidth = 4.5; x.beginPath(); x.arc(cx(p), cy(p), r, 0, 6.3); x.stroke();
+      x.strokeStyle = t.ink; x.lineWidth = 2; x.beginPath(); x.arc(cx(p), cy(p), r, 0, 6.3); x.stroke(); }
+    if (V.hov != null && V.hov !== V.sel && R.si[V.hov] === a) { const p = V.hov, bx = [cx(p) - cw / 2 - 1, cy(p) - ch / 2 - 1, cw + 2, ch + 2];
+      x.strokeStyle = t.surface; x.lineWidth = 4; x.strokeRect(...bx); x.strokeStyle = t.ink; x.lineWidth = 2; x.strokeRect(...bx); }
+    if (R.si[V.sel] === a) { const px = Math.max(14, ch + 5);
+      x.font = `${px}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+      x.strokeStyle = t.surface; x.lineWidth = 3.5; x.strokeText('★', cx(V.sel), cy(V.sel) + 1); x.fillStyle = t.ink; x.fillText('★', cx(V.sel), cy(V.sel) + 1); }
+  });
+}
+function lmScale(el, man, R, V) {
+  const sq = seq(), rev = sq.map(([u, c]) => [1 - u, c]).reverse(), cap = lmCap(R, V), ref = lmRef(R, V);
+  const what = {from: 'Angle to ★, or to the reading under the pointer', lay: 'Angle to the reading one layer below', tok: 'Angle to the reading one token earlier',
+    cross: `Angle to ${lmEsc(lmName(man, R.si[V.sel]))}'s reading at the same layer and position`}[V.show];
+  el.querySelector('.lmscale').innerHTML = `<span><b>${what}</b>, ${LM_GNAME[V.geom]}${V.cor ? ', chance level subtracted' : ''}: 0 ` +
+    `<i class="grad" style="background:linear-gradient(90deg, ${rev.map(([u, c]) => `${c} ${100 * u}%`).join(', ')})"></i> ${cap < LM_ANG - 0.01 ? '≥ ' + cap.toFixed(2) : '1.57'} rad</span>` +
+    (ref != null && (V.show === 'from' || V.show === 'cross') ? `<span>chance level alone, two models at the same place (median): ${ref.toFixed(2)} rad</span>` : '') +
+    `<span><b class="star">★</b> pinned</span>` + (V.show === 'from' ? '<span><i class="ringo"></i> nearest reading in each other model</span>' : '') +
+    `<span><i class="hatch"></i> off target, left out of the numbers</span>`;
+}
+function lmRead(el, man, R, Ly, V) {
+  const box = el.querySelector('.lmread'), h = V.hov;
+  let s = `<b class="star">★</b> <b>${lmPname(man, R, V.sel)}</b>${R.off[V.sel] ? ' (off target)' : ''}`;
+  if (h != null && h !== V.sel) {
+    const off = R.off[h] ? ' (off target)' : '', Us = lmU(R, V.geom, R.si[V.sel]);
+    if (V.show === 'from') s = lmFocus(R, V) === h ? `Shading from <b>${lmPname(man, R, h)}</b>${off}${Us ? `, ${lmTh(R, Ly, Us, V.sel, h, V.cor).toFixed(2)} rad from <b class="star">★</b>` : ''} · click to pin it`
+      : `<b>${lmPname(man, R, h)}</b>${off} · loading its angles…`;
+    else { const [v] = lmCellVal(R, Ly, V, Us, h, h, null);
+      s = `<b>${lmPname(man, R, h)}</b>${off}: ${v == null ? 'none' : v.toFixed(3) + ' rad'} to ${V.show === 'cross' ? lmEsc(lmName(man, R.si[V.sel])) + ', same place' : LM_SHOW.find(x => x[0] === V.show)[1]} · click to pin it`; }
+  } else s += V.show === 'from' ? ' <span class="hint">Point at any cell to shade from it; click to pin it.</span>' : ' <span class="hint">Point at a cell to read its value.</span>';
+  if (R.off.every(Boolean)) s += ' <b>Every reading of this probe is off target</b> (too many of its inputs are identical), so no number uses it.';
+  box.innerHTML = s;
+}
+
+/* ----------------------------------------------------------------------- the ruler: how far the chosen reading is from its neighbours */
+
+function lmRuler(el, man, R, Ly, V) {
+  const box = el.querySelector('.lmruler'), t = TH(), {S, T, Tv} = R, F = lmFocus(R, V), U = lmU(R, V.geom, R.si[F]);
+  const a = R.si[F], l = R.li[F], v = R.vi[F], tt = R.pos[v], G = R.J.grids[V.geom][lmVer(V)], offAt = (l_, t_) => R.J.off_target[a][l_][t_];
+  const A = q => R.off[q] ? null : lmTh(R, Ly, U, F, q, V.cor), ok = x => x != null && isFinite(x);
+  const span = ids => { const x = ids.map(A).filter(ok).sort((p, q) => p - q); return x.length ? {lo: x[0], hi: x[x.length - 1], med: lmMed(x)} : null; };
+  const rows = [
+    {lab: 'one layer away', pts: [l > 0 && !offAt(l - 1, tt) ? G.layer_step[a][l - 1][tt] : null, l < S - 1 && !offAt(l + 1, tt) ? G.layer_step[a][l][tt] : null].filter(ok)},
+    {lab: 'the other layers, same position', span: span(Array.from({length: S}, (_, k) => k).filter(k => k !== l).map(k => R.idx(a, k, v)))},
+    {lab: 'one token away', pts: [tt > 0 && !offAt(l, tt - 1) ? G.token_step[a][l][tt - 1] : null, tt < T - 1 && !offAt(l, tt + 1) ? G.token_step[a][l][tt] : null].filter(ok), gapBefore: true},
+    {lab: 'the other positions, same layer', span: span(Array.from({length: Tv}, (_, k) => k).filter(k => k !== v).map(k => R.idx(a, l, k)))},
+  ];
+  let first = true;
+  for (let b = 0; b < R.M; b++) if (b !== a) {
+    const n = lmNearest(R, Ly, U[b], F, b, V.cor)[0], same = A(R.idx(b, l, v));
+    rows.push({lab: lmName(man, b), col: lmCol(man, t, b), pts: ok(same) ? [same] : [], ring: n ? n[0] : null, gapBefore: first,
+      note: n ? `${lmName(man, b)} layer ${R.li[n[1]]}, position ${R.pos[R.vi[n[1]]] + 1}` : ''});
+    first = false;
+  }
+  const cap = lmFromCap(R, V), ref = lmRef(R, V);
+  const all = rows.flatMap(r => r.span ? [r.span.hi] : [...r.pts, ...(r.ring != null ? [r.ring] : [])]);
+  const xmax = Math.min(LM_ANG, Math.max(cap, ref || 0, ...all) * 1.02);
+  const W = Math.max(260, box.clientWidth), narrow = W < 420, labW = narrow ? 8 : 200, padR = 70, x = u => labW + u / xmax * (W - labW - padR);
+  const top = 30, rh = narrow ? 34 : 22, gapH = 8; let y = top; for (const r of rows) { if (r.gapBefore) y += gapH; r.y = y + (narrow ? rh - 9 : rh / 2); y += rh; }
+  const H = y + (ref != null ? 18 : 6), sq = seq(), rev = sq.map(([u, c]) => [1 - u, c]).reverse(), gid = 'lmrg' + (el.id || '');
+  let s = `<defs><linearGradient id="${gid}" x1="0" x2="1" y1="0" y2="0">${rev.map(([u, c]) => `<stop offset="${u}" stop-color="${c}"/>`).join('')}</linearGradient></defs>`;
+  s += `<rect x="${x(0)}" y="14" width="${x(Math.min(cap, xmax)) - x(0)}" height="7" rx="2" fill="url(#${gid})" stroke="${t.grid}" stroke-width="0.5"/>`;
+  for (let u = 0; u <= xmax + 1e-9; u += 0.5) s += `<text x="${x(u)}" y="9" text-anchor="middle" class="tk">${u === 0 ? '0' : u.toFixed(1)}</text><line x1="${x(u)}" x2="${x(u)}" y1="${top - 4}" y2="${y}" stroke="${t.grid}" stroke-width="1"/>`;
+  s += narrow ? `<text x="${W - 2}" y="9" text-anchor="end" class="tk">rad</text>` : `<text x="${labW - 10}" y="9" text-anchor="end" class="tk">angle (rad)</text>`;
+  if (ref != null && ref <= xmax + 1e-9) s += `<line x1="${x(ref)}" x2="${x(ref)}" y1="${top - 6}" y2="${y + 3}" stroke="${t.ink2}" stroke-width="1.2" stroke-dasharray="3 3"/>` +
+    `<text x="${x(ref)}" y="${y + 14}" text-anchor="end" class="tk">chance level alone ↑</text>`;
+  for (const r of rows) {
+    const lab = r.col ? `<tspan fill="${r.col}" font-weight="650">${lmEsc(r.lab)}</tspan>` : lmEsc(r.lab);
+    s += narrow ? `<text x="${labW}" y="${r.y - 12}" class="lb">${lab}${r.col ? ': same place, ○ nearest' : ''}</text>` : `<text x="${labW - 10}" y="${r.y + 4}" text-anchor="end" class="lb">${lab}</text>`;
+    let end = null, lo = null;
+    if (r.span) { s += `<line x1="${x(r.span.lo)}" x2="${x(r.span.hi)}" y1="${r.y}" y2="${r.y}" stroke="${t.ink2}" stroke-width="5" stroke-linecap="round" opacity="0.32"/>` +
+      `<line x1="${x(r.span.med)}" x2="${x(r.span.med)}" y1="${r.y - 6}" y2="${r.y + 6}" stroke="${t.ink}" stroke-width="2.4"/>`; end = r.span.hi; lo = r.span.lo; r.txt = r.span.med.toFixed(2); }
+    else {
+      const vals = [...r.pts, ...(r.ring != null ? [r.ring] : [])];
+      if (r.ring != null) s += `<circle cx="${x(r.ring)}" cy="${r.y}" r="5" fill="none" stroke="${t.surface}" stroke-width="4"/><circle cx="${x(r.ring)}" cy="${r.y}" r="5" fill="none" stroke="${t.ink}" stroke-width="2"/>`;
+      for (const u of r.pts) s += `<circle cx="${x(u)}" cy="${r.y}" r="4.3" fill="${r.col || t.ink}" stroke="${t.surface}" stroke-width="1"/>`;
+      if (vals.length) { end = Math.max(...vals); lo = Math.min(...vals); r.txt = r.pts.map(u => u.toFixed(2)).join(', ') + (r.ring != null ? `${r.pts.length ? ' · ' : ''}○ ${r.ring.toFixed(2)}` : ''); }
+      else s += `<text x="${x(0) + 4}" y="${r.y + 4}" class="tk">none</text>`;
+    }
+    if (end != null) { const xe = x(end) + 9, flip = xe + 6.5 * r.txt.length > W; s += `<text x="${flip ? x(lo) - 9 : xe}" y="${r.y + 4}" text-anchor="${flip ? 'end' : 'start'}" class="vl">${r.txt}</text>`; }
+  }
+  const who = F === V.sel ? '<b class="star">★</b>' : 'the reading under the pointer';
+  const notes = rows.filter(r => r.note).map(r => r.note);
+  box.innerHTML = `<div class="lmh">From ${who} to…</div><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Angles from the chosen reading to its neighbours">${s}</svg>` +
+    `<div class="note">Dots: one reading each (the other models: the reading at the same layer and position). Rings: that model's nearest reading. Bars: the range, median marked; positions as drawn, every second one.${notes.length ? ' Nearest: ' + lmEsc(notes.join('; ')) + '.' : ''}</div>`;
+}
+
+/* ----------------------------------------------------------------------- the map */
+
+function lmPointCols(man, R, Ly, V, t, a, F, U) {   // colours of sheet a's points, in index order
+  const {S, Tv} = R, lo = t.dark ? 0.45 : 0.32, hue = lmCol(man, t, a), dim = V.col !== 'sel' && (V.lines === 'col' || V.lines === 'row');
+  const posScale = [[0, lmMix(t.surface, t.S[2], 0.25)], [1, lmMix(t.S[2], t.ink, 0.35)]], cap = lmFromCap(R, V), out = [];
+  for (let p = a * R.nb; p < (a + 1) * R.nb; p++) {
+    const l = R.li[p]; let c;
+    if (V.col === 'sel' && U) c = lmShade(lmTh(R, Ly, U, F, p, V.cor), cap);
+    else if (V.col === 'depth') c = lmMix(t.surface, t.S[6], 0.18 + 0.82 * l / (S - 1));
+    else if (V.col === 'pos') c = lmRamp(posScale, Tv > 1 ? R.vi[p] / (Tv - 1) : 0);
+    else c = lmMix(t.surface, hue, lo + (1 - lo) * l / (S - 1));
+    out.push(dim ? lmMix(c, t.surface, t.dark ? 0.7 : 0.6) : c);   // opaque fade: scatter3d ignores per-point alpha
+  }
+  return out;
+}
+function lmDrawn(R, V) { return R.J.sheets.map((_, a) => a).filter(a => V.drawn[a]); }
+
+function lmPanel(el, man, R, Ly, V) {
   const t = TH(), D = V.D, {S, Tv} = R, lay = Ly[lmVer(V)].lay[lmLayKey(V)], xyz = lay.xyz;
-  const gd = el.querySelector('.lmplot'), narrow = window.innerWidth < 760, dim = V.mode !== 'sheet' || V.sel != null;
-  const typ = D === 3 ? 'scatter3d' : 'scattergl';
+  const gd = el.querySelector('.lmplot'), narrow = window.innerWidth < 760, typ = D === 3 ? 'scatter3d' : 'scattergl';
   const X = p => xyz[D * p], Y = p => xyz[D * p + 1], Z = p => xyz[D * p + 2];
   if (gd.__lmD != null && gd.__lmD !== D) lmPurge(gd);   // 3-D and 2-D use different WebGL scenes
   gd.__lmD = D;
-  const drawn = R.J.sheets.map((_, a) => a).filter(a => V.drawn[a]);
-  const tr = [], lo = t.dark ? 0.45 : 0.32;
-  const posScale = [[0, lmMix(t.surface, t.S[2], 0.25)], [1, lmMix(t.S[2], t.ink, 0.35)]];
-  const selOn = V.sel != null && U;
+  const drawn = lmDrawn(R, V), F = lmFocus(R, V), U = lmU(R, V.geom, R.si[F]), tr = [];
   for (const a of drawn) {
     const hue = lmCol(man, t, a), sym = lmSheets(man).sym[a];
     for (const along of ['depth', 'pos']) {   // depth: one line per position; pos: one per layer
-      const x = [], y = [], z = [];
-      const outer = along === 'depth' ? Tv : S, inner = along === 'depth' ? S : Tv;
+      const x = [], y = [], z = [], outer = along === 'depth' ? Tv : S, inner = along === 'depth' ? S : Tv;
       for (let o = 0; o < outer; o++) {
         for (let i = 0; i < inner; i++) { const p = along === 'depth' ? R.idx(a, i, o) : R.idx(a, o, i); x.push(X(p)); y.push(Y(p)); if (D === 3) z.push(Z(p)); }
         x.push(null); y.push(null); if (D === 3) z.push(null);
       }
-      const alpha = dim ? (t.dark ? 0.22 : 0.18) : (along === 'depth' ? 0.7 : 0.45);
-      const o = {type: typ, mode: 'lines', x, y, line: {color: lmMix(hue, t.surface, 1 - alpha), width: along === 'depth' ? 1.6 : 1.1}, hoverinfo: 'skip', connectgaps: false};
+      const alpha = along === 'depth' ? 0.5 : 0.3;
+      const o = {type: typ, mode: 'lines', x, y, line: {color: lmMix(hue, t.surface, 1 - alpha), width: along === 'depth' ? 1.4 : 1}, hoverinfo: 'skip', connectgaps: false, visible: V.lines === 'sheet'};
       if (D === 3) o.z = z;
       tr.push(o);
     }
     const ids = []; for (let p = a * R.nb; p < (a + 1) * R.nb; p++) ids.push(p);
-    const col = ids.map(p => {
-      const l = R.li[p];
-      let c;
-      if (selOn) c = p === V.sel ? t.ink : lmAngCol(lmAng(lmAff(R, Ly, U[a], V.sel, p, V.cor)));
-      else if (V.col === 'depth') c = lmMix(t.surface, t.S[6], 0.18 + 0.82 * l / (S - 1));
-      else if (V.col === 'pos') c = lmRamp(posScale, Tv > 1 ? R.vi[p] / (Tv - 1) : 0);
-      else c = lmMix(t.surface, hue, lo + (1 - lo) * l / (S - 1));
-      return (V.mode !== 'sheet' && !selOn) ? lmMix(c, t.surface, t.dark ? 0.7 : 0.6) : c;   // opaque fade: scatter3d ignores per-point alpha
-    });
     const o = {type: typ, mode: 'markers', x: ids.map(X), y: ids.map(Y), customdata: ids,
       text: ids.map(p => lmPname(man, R, p) + (R.off[p] ? ' · off target' : '')), hovertemplate: '%{text}<extra></extra>',
-      marker: {color: col, size: D === 3 ? (R.n > 1500 ? 3.4 : 5) : (R.n > 1500 ? 6 : 9), symbol: ids.map(p => R.off[p] ? sym + '-open' : sym), line: {width: 0}}};
+      marker: {color: lmPointCols(man, R, Ly, V, t, a, F, U), size: D === 3 ? 3.4 : 6.5, symbol: ids.map(p => R.off[p] ? sym + '-open' : sym),
+        line: D === 3 ? {width: 0} : {width: 0.5, color: lmMix(t.axis, t.surface, 0.3)}}};
     if (D === 3) o.z = ids.map(Z);
     tr.push(o);
   }
-  gd.__base = tr.length;
+  gd.__base = tr.length; gd.__lmF = F;
   for (const o of lmOverlayTraces(man, R, Ly, V, t, xyz)) { o.type = typ; o.hoverinfo = 'skip'; tr.push(o); }
-  const H = narrow ? 380 : Math.max(440, Math.min(580, Math.round(el.clientWidth * 0.5)));
+  const H = narrow ? 360 : Math.max(400, Math.min(540, Math.round(gd.clientWidth * 0.72)));
   const ax3 = {showticklabels: false, title: {text: ''}, showspikes: false, gridcolor: t.grid, zerolinecolor: t.grid, showbackground: false, linecolor: t.axis};
   const lyt = D === 3
-    ? L({height: H, margin: {l: 0, r: 0, t: 0, b: 0}, uirevision: 'lm' + lmLayKey(V) + V.cor,
+    ? L({height: H, margin: {l: 0, r: 0, t: 0, b: 0}, uirevision: 'lm' + lmLayKey(V) + V.cor + V.geom + R.key,
       scene: {xaxis: ax3, yaxis: ax3, zaxis: ax3, aspectmode: 'data', camera: V.cam, dragmode: 'orbit'}})
-    : L({height: H, margin: {l: 8, r: 8, t: 6, b: 8}, uirevision: 'lm' + lmLayKey(V) + V.cor,
-      xaxis: AX({showticklabels: false, ticks: '', title: {text: ''}, zeroline: false, showline: false}),
-      yaxis: AX({showticklabels: false, ticks: '', title: {text: ''}, zeroline: false, showline: false, scaleanchor: 'x'}), dragmode: 'pan'});
+    : L({height: H, margin: {l: 8, r: 8, t: 6, b: 8}, uirevision: 'lm' + lmLayKey(V) + V.cor + V.geom + R.key,
+      xaxis: AX({showticklabels: false, ticks: '', title: {text: ''}, zeroline: false, showline: false, showgrid: false}),
+      yaxis: AX({showticklabels: false, ticks: '', title: {text: ''}, zeroline: false, showline: false, showgrid: false, scaleanchor: 'x'}), dragmode: 'pan'});
   lyt.hoverlabel = {bgcolor: t.surface, bordercolor: t.axis, font: {color: t.ink, size: 12}};
-  Plotly.react(gd, tr, lyt, Object.assign({}, CONFIG, {displayModeBar: !narrow, scrollZoom: D === 2 && !narrow}));
-  const part = Ly.raw.participation;
-  el.querySelector('.lmfid').innerHTML = `Picture fidelity: distance ranks ${lmF(lay.rho)}, neighbours kept ${lmP(lay.nn)}` +
-    (part != null ? ` · ${lmF(part, 1)} effective dimensions in the full space (raw)` : '') + (V.cor ? ' · layout of the corrected angles' : '');
+  lyt.showlegend = false;
+  Plotly.react(gd, tr, lyt, Object.assign({}, CONFIG, {displayModeBar: false, scrollZoom: D === 2 && !narrow}));
+  const name = {mds: 'stress MDS', umap: 'UMAP', pca: 'PCA'}[lmLayKey(V).slice(0, -1)];
+  el.querySelector('.lmfid').innerHTML = `${name}, ${D}-D. A picture loses some of the angles: this one keeps their order with Spearman ${lmF(lay.rho)} and ` +
+    `${lmP(lay.nn)} of each reading's 10 nearest readings${V.cor ? ' (layout of the corrected angles)' : ''}. The grids above lose nothing.`;
   if (!gd.__lmBound) {
     gd.__lmBound = true;
-    gd.on('plotly_click', ev => { const pt = ev.points && ev.points.find(q => q.customdata != null); if (!pt) return;
-      const W = el.__V; W.sel = W.sel === pt.customdata ? null : pt.customdata; lmRender(el, man); });
-    // Overlays are restyled on the next frame: a restyle inside Plotly's own render callback breaks the 3-D loop.
-    const later = () => { cancelAnimationFrame(el.__lmRaf); el.__lmRaf = requestAnimationFrame(() => { const W = el.__V, R_ = lmRoster(W.roster), L_ = lmHave(`${W.roster}.${W.geom}.lay.json`);
-      if (R_ && L_) { lmOverlays(el, man, R_, L_, W); lmHeatMarks(el, R_, W); } }); };
-    gd.on('plotly_hover', ev => { const pt = ev.points && ev.points.find(q => q.customdata != null); if (!pt) return;
-      const W = el.__V; if (W.hov && W.hov.from === gd && W.hov.pts[0] === pt.customdata) return;
-      W.hov = {pts: [pt.customdata], cell: null, from: gd}; lmReadPoint(el, man, pt.customdata); later(); });
-    gd.on('plotly_unhover', () => { const W = el.__V; if (W.hov && W.hov.from === gd) { W.hov = null; later(); } });
+    gd.on('plotly_click', ev => { const pt = ev.points && ev.points.find(q => q.customdata != null); if (pt) lmPin(el, man, pt.customdata); });
+    // hover is handled on the next frame: a restyle inside Plotly's own render callback breaks the 3-D loop
+    gd.on('plotly_hover', ev => { const pt = ev.points && ev.points.find(q => q.customdata != null); if (pt) lmHover(el, man, pt.customdata); });
+    gd.on('plotly_unhover', () => lmHover(el, man, null));
     gd.on('plotly_relayout', ev => { const cam = ev && ev['scene.camera']; if (cam) el.__V.cam = cam; });
   }
 }
 
-/* overlay traces after the base traces (3 per drawn sheet): per drawn sheet the chosen path, faint and whole, then its part played
-   so far; then the playheads, links from a selection to its nearest points, their rings, the hover ring */
-function lmPath(R, V, a) {
-  if (V.mode === 'row') return {ids: Array.from({length: R.Tv}, (_, v) => R.idx(a, V.l, v)), head: V.play ? V.u : V.v};
-  if (V.mode === 'col' || V.peek != null) {
-    const v = V.mode === 'col' ? V.v : V.peek;
-    return {ids: Array.from({length: R.S}, (_, l) => R.idx(a, l, v)), head: V.play ? V.u : null};
-  }
-  return null;
-}
+/* overlay traces after the base traces (3 per drawn sheet): per drawn sheet the path through the reading in view; links to its
+   10 nearest readings; their rings; the pinned reading; the reading under the pointer */
 function lmOverlayTraces(man, R, Ly, V, t, xyz) {
   const D = V.D, at = p => D === 3 ? [xyz[3 * p], xyz[3 * p + 1], xyz[3 * p + 2]] : [xyz[2 * p], xyz[2 * p + 1]];
   const pack = (pts, extra) => { const o = {x: pts.map(q => q ? q[0] : null), y: pts.map(q => q ? q[1] : null)}; if (D === 3) o.z = pts.map(q => q ? q[2] : null); return Object.assign(o, extra || {}); };
-  const lerp = (ids, u) => { const i = Math.max(0, Math.min(ids.length - 1, Math.floor(u))), j = Math.min(ids.length - 1, i + 1), f = u - i, A = at(ids[i]), B = at(ids[j]); return A.map((v, k) => v + (B[k] - v) * f); };
-  const drawn = R.J.sheets.map((_, a) => a).filter(a => V.drawn[a]);
-  const out = [], heads = [], hc = [], hs = [];
-  for (const a of drawn) {
-    const hue = lmCol(man, t, a), sym = lmSheets(man).sym[a], P = lmPath(R, V, a), ids = P ? P.ids : [];
-    out.push(pack(ids.map(at), {mode: 'lines+markers', line: {color: lmMix(hue, hue, 0, 0.4), width: D === 3 ? 4 : 2.5},
-      marker: {color: hue, symbol: 'square', size: ids.map((_, i) => i === 0 ? (D === 3 ? 8 : 12) : 0)}}));
-    const pts = [];
-    if (P) { const h = (V.play && P.head != null) ? P.head : ids.length - 1;
-      for (let i = 0; i <= Math.floor(h); i++) pts.push(at(ids[i])); if (h % 1) pts.push(lerp(ids, h));
-      if (P.head != null) { heads.push(lerp(ids, Math.min(P.head, ids.length - 1))); hc.push(hue); hs.push(sym); } }
-    out.push(pack(pts, {mode: 'lines+markers', line: {color: hue, width: D === 3 ? 7 : 4}, marker: {color: hue, size: D === 3 ? 4 : 6, symbol: sym}}));
+  const F = lmFocus(R, V), U = lmU(R, V.geom, R.si[F]), out = [];
+  for (const a of lmDrawn(R, V)) {
+    const hue = lmCol(man, t, a), sym = lmSheets(man).sym[a];
+    const ids = V.lines === 'row' ? Array.from({length: R.Tv}, (_, v) => R.idx(a, R.li[F], v)) : V.lines === 'col' ? Array.from({length: R.S}, (_, l) => R.idx(a, l, R.vi[F])) : [];
+    out.push(pack(ids.map(at), {mode: 'lines+markers', line: {color: hue, width: D === 3 ? 5 : 2.4},
+      marker: {color: hue, symbol: ids.map((_, i) => i === 0 ? 'square' : sym), size: ids.map((_, i) => i === 0 ? (D === 3 ? 7 : 10) : (D === 3 ? 2.5 : 4))}}));
   }
-  out.push(pack(heads, {mode: 'markers', marker: {color: hc, size: D === 3 ? 11 : 15, symbol: hs, line: {color: t.ink, width: 2}}}));
-  const links = [], marks = [], mcol = [];
-  const U = lmBlocks(R, V);
-  if (V.sel != null && U) {
-    const s = at(V.sel);
-    for (const b of drawn) for (const [, j] of lmNearest(R, Ly, U[b], V.sel, b, V.cor)) { links.push(s, at(j), null); marks.push(at(j)); mcol.push(lmCol(man, t, b)); }
-  }
-  if (V.sel != null) { marks.push(at(V.sel)); mcol.push(t.ink); }
-  out.push(pack(links, {mode: 'lines', line: {color: lmMix(t.ink2, t.ink2, 0, 0.6), width: 1.6}}));
-  out.push(pack(marks, {mode: 'markers', marker: {color: 'rgba(0,0,0,0)', size: mcol.map((_, i) => i === mcol.length - 1 && V.sel != null ? (D === 3 ? 10 : 14) : (D === 3 ? 7 : 11)),
-    symbol: mcol.map((_, i) => i === mcol.length - 1 && V.sel != null ? 'x' : 'circle-open'), line: {color: mcol, width: 2}}}));
-  const hv = V.hov ? V.hov.pts.map(at) : [];
-  out.push(pack(hv, {mode: 'markers', marker: {color: 'rgba(0,0,0,0)', size: D === 3 ? 12 : 18, symbol: 'circle-open', line: {color: t.ink, width: 2.5}}}));
+  const links = [], marks = [];
+  if (U) for (const [, j] of lmNearAll(R, Ly, U, F, V.cor, LM_K)) { links.push(at(F), at(j), null); marks.push(at(j)); }
+  out.push(pack(links, {mode: 'lines', line: {color: lmMix(t.ink2, t.surface, 0.35), width: D === 3 ? 2 : 1.2}}));
+  out.push(pack(marks, {mode: 'markers', marker: {color: 'rgba(0,0,0,0)', size: D === 3 ? 6 : 11, symbol: 'circle-open', line: {color: t.ink, width: 1.6}}}));
+  out.push(pack([at(V.sel)], {mode: 'markers', marker: {color: t.ink, size: D === 3 ? 9 : 17, symbol: D === 3 ? 'x' : 'star', line: {color: t.surface, width: D === 3 ? 0 : 1.5}}}));
+  out.push(pack(V.hov != null && V.hov !== V.sel ? [at(V.hov)] : [], {mode: 'markers', marker: {color: 'rgba(0,0,0,0)', size: D === 3 ? 12 : 18, symbol: 'circle-open', line: {color: t.ink, width: 2.5}}}));
   return out;
 }
-function lmOverlays(el, man, R, Ly, V) {   // restyle only the overlay traces
+function lmMapLight(el, man, R, Ly, V) {   // restyle the point colours (if they follow the focus) and the overlay traces
   const gd = el.querySelector('.lmplot'), t = TH();
   if (!gd.data || gd.__base == null || gd.__lmBusy) return;
-  const ov = lmOverlayTraces(man, R, Ly, V, t, Ly[lmVer(V)].lay[lmLayKey(V)].xyz);
+  const xyz = Ly[lmVer(V)].lay[lmLayKey(V)].xyz, ov = lmOverlayTraces(man, R, Ly, V, t, xyz);
   if (gd.data.length !== gd.__base + ov.length) return;
-  const upd = {x: ov.map(o => o.x), y: ov.map(o => o.y), 'marker.color': ov.map(o => o.marker ? o.marker.color : undefined),
-    'marker.symbol': ov.map(o => o.marker ? o.marker.symbol : undefined), 'marker.size': ov.map(o => o.marker ? o.marker.size : undefined),
-    'marker.line.color': ov.map(o => o.marker && o.marker.line ? o.marker.line.color : undefined)};
-  if (V.D === 3) upd.z = ov.map(o => o.z);
+  const F = lmFocus(R, V), drawn = lmDrawn(R, V);
   gd.__lmBusy = true;
-  try { Plotly.restyle(gd, upd, ov.map((_, i) => gd.__base + i)); } finally { gd.__lmBusy = false; }
-}
-
-/* ----------------------------------------------------------------------- play */
-
-function lmStart(el, man, V) {
-  const R = lmRoster(V.roster), Ly = lmHave(`${V.roster}.${V.geom}.lay.json`); if (!R || !Ly || V.mode === 'sheet') return;
-  const len = V.mode === 'row' ? R.Tv : R.S, dur = V.mode === 'row' ? Math.max(2500, Math.min(9000, R.Tv * 200)) : 6000;
-  const still = lmStill(), t0 = performance.now();
-  V.play = {t0}; V.u = 0;
-  let last = 0;
-  const step = now => {
-    if (!V.play || V.play.t0 !== t0) return;
-    let u = (now - t0) / dur * (len - 1);
-    if (still) u = Math.floor(u);
-    if (u >= len - 1) { V.u = len - 1; if (V.mode === 'row') V.v = len - 1; lmStop(el, V, true); lmRender(el, man, true); return; }
-    if (now - last > (V.D === 3 ? 45 : 30)) {
-      last = now; V.u = u; if (V.mode === 'row') V.v = Math.round(u);
-      lmOverlays(el, man, R, Ly, V); lmHeatMarks(el, R, V); lmStripLit(el, R, V); lmSync(el, man, V, R);
-    }
-    V.play.raf = requestAnimationFrame(step);
-  };
-  lmSync(el, man, V, R);
-  V.play.raf = requestAnimationFrame(step);
-}
-function lmStop(el, V, quiet) {
-  if (!V.play) return;
-  cancelAnimationFrame(V.play.raf); V.play = null; V.u = null;
-  if (!quiet) { const b = el.querySelector('.play'); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); b.querySelector('span').textContent = V.mode === 'row' ? 'Play along the document' : 'Play through depth'; } }
+  try {
+    if (V.col === 'sel' && gd.__lmF !== F) { gd.__lmF = F; const U = lmU(R, V.geom, R.si[F]);
+      Plotly.restyle(gd, {'marker.color': drawn.map(a => lmPointCols(man, R, Ly, V, t, a, F, U))}, drawn.map((_, i) => 3 * i + 2)); }
+    const upd = {x: ov.map(o => o.x), y: ov.map(o => o.y), 'marker.symbol': ov.map(o => o.marker ? o.marker.symbol : undefined),
+      'marker.size': ov.map(o => o.marker ? o.marker.size : undefined)};
+    if (V.D === 3) upd.z = ov.map(o => o.z);
+    Plotly.restyle(gd, upd, ov.map((_, i) => gd.__base + i));
+  } finally { gd.__lmBusy = false; }
 }
 
 /* ----------------------------------------------------------------------- token strip */
 
 function lmStrip(el, man, R, V) {
   const box = el.querySelector('.lmstrip'), J = R.J;
+  el.querySelector('.lmstripwrap').hidden = !J.pieces;
+  if (!J.pieces) return;
   if (box.dataset.key !== R.key) {
     box.dataset.key = R.key;
-    const every = R.Tv < R.T ? ' The map draws every second position (darker); the grids below use all.' : '';
-    el.querySelector('.lmstriplab').innerHTML = (J.pieces ? `<b>${lmEsc(man.rosters[R.key].lab)}</b>: the document's first ${R.T} tokens. Point at or tap one to follow that position.`
-      : `<b>${lmEsc(man.rosters[R.key].lab)}</b>: positions 1 to ${R.T}, each pooling ${J.N.toLocaleString('en')} documents. Point at or tap one.`) + every + (R.off.every(Boolean) ? ' <b>Every reading here is off target</b> (too many of the documents are identical up to these positions), so no check uses this set.' : '');
+    el.querySelector('.lmstriplab').innerHTML = R.Tv < R.T ? 'The document<span class="hint">every second token is drawn</span>' : 'The document';
     box.innerHTML = Array.from({length: R.T}, (_, t) => {
-      const lab = J.pieces ? lmPiece(J.pieces[t]) : t + 1, v = R.vOf[t];
-      return v >= 0 ? `<button type="button" class="tk" data-v="${v}" title="position ${t + 1}">${lab}</button>` : `<span class="tk skip" title="position ${t + 1} (not drawn in the map)">${lab}</span>`;
+      const v = R.vOf[t];
+      return v >= 0 ? `<button type="button" class="tk" data-v="${v}" title="position ${t + 1}">${lmPiece(J.pieces[t])}</button>`
+        : `<span class="tk skip" title="position ${t + 1} (not drawn)">${lmPiece(J.pieces[t])}</span>`;
     }).join('');
     box.querySelectorAll('button.tk').forEach(b => {
-      const v = Number(b.dataset.v);
-      b.onmouseenter = () => { const W = el.__V; if (W.play) return; if (W.mode === 'sheet') W.peek = v; else W.v = v; lmRender(el, man, true); };
-      b.onmouseleave = () => { const W = el.__V; if (W.peek != null) { W.peek = null; lmRender(el, man, true); } };
-      b.onclick = () => { const W = el.__V; lmStop(el, W); W.peek = null; W.v = v; if (W.mode === 'sheet') { W.mode = 'col'; lmRender(el, man); } else lmRender(el, man, true); };
+      const v = Number(b.dataset.v), at = () => { const W = el.__V; return R.idx(R.si[W.sel], R.li[W.sel], v); };
+      b.onmouseenter = () => lmHover(el, man, at());
+      b.onmouseleave = () => lmHover(el, man, null);
+      b.onclick = () => lmPin(el, man, at());
     });
   }
-  lmStripLit(el, R, V);
-}
-function lmStripLit(el, R, V) {
-  const cur = V.mode === 'row' ? (V.play ? Math.round(V.u) : V.v) : V.mode === 'col' ? V.v : V.peek;
-  el.querySelectorAll('.lmstrip button.tk').forEach(b => b.classList.toggle('on', Number(b.dataset.v) === cur));
+  const A = V.hov != null ? V.hov : V.sel;
+  box.querySelectorAll('button.tk').forEach(b => { const v = Number(b.dataset.v); b.classList.toggle('on', v === R.vi[V.sel]); b.classList.toggle('at', v === R.vi[A] && A !== V.sel); });
 }
 
-/* ----------------------------------------------------------------------- legend and readouts */
+/* ----------------------------------------------------------------------- legend and the nearest readings */
 
 function lmLegend(el, man, R, V) {
-  const t = TH(), sw = (c, cls) => `<i class="sym ${cls}" style="--c:${c}"></i>`;
+  const t = TH(), lo = t.dark ? 0.45 : 0.32, sw = (c, cls) => `<i class="sym ${cls}" style="--c:${c}"></i>`;
   const grad = (a, b) => `<i class="grad" style="background:linear-gradient(90deg, ${a}, ${b})"></i>`;
-  const sq = seq(), rev = sq.map(([u, c]) => [1 - u, c]).reverse();
-  const ramp = s => `<i class="grad" style="background:linear-gradient(90deg, ${s.map(([u, c]) => `${c} ${100 * u}%`).join(', ')})"></i>`;
-  let key = `<span>${sw(t.ink2, 'c open')} off target</span>`;
-  if (V.sel != null) key += `<span>angle to the clicked point${V.cor ? ', chance level subtracted' : ''}: 0 ${ramp(rev)} ≥ 1.57 rad</span>` +
-    `<span>${sw(t.ink, 'x')} clicked point; rings: its ${LM_K} nearest in each model drawn, by true angle</span>`;
-  else if (V.col === 'sheet') key += `<span>${grad(lmMix(t.surface, t.ink2, t.dark ? 0.45 : 0.32), t.ink2)} embedding → last layer</span>`;
+  let key = lmDrawn(R, V).map(a => `<span>${sw(lmCol(man, t, a), lmSymCls(man, a))} ${lmEsc(lmName(man, a))}</span>`).join('');
+  if (V.col === 'sel') key += '<span>shaded as the grids are, by angle to the reading in view</span>';
+  else if (V.col === 'sheet') key += `<span>${grad(lmMix(t.surface, t.ink2, lo), t.ink2)} embedding → last layer</span>`;
   else if (V.col === 'depth') key += `<span>layer 0 ${grad(lmMix(t.surface, t.S[6], 0.18), t.S[6])} ${R.S - 1}</span>`;
   else key += `<span>position ${R.pos[0] + 1} ${grad(lmMix(t.surface, t.S[2], 0.25), lmMix(t.S[2], t.ink, 0.35))} ${R.pos[R.Tv - 1] + 1}</span>`;
-  if (V.sel == null && V.col !== 'sheet') key += '<span class="hint">Points take this colouring; lines and paths keep the model colours.</span>';
-  if (V.mode !== 'sheet') key += `<span>${sw(t.ink2, 's')} start of the highlighted path (${V.mode === 'row' ? 'first position' : 'the embedding'})</span>`;
+  if (V.lines === 'col' || V.lines === 'row') key += `<span><i class="ln" style="--c:${t.ink2}"></i> ${V.lines === 'col' ? 'the same position through depth, from the embedding' : 'the same layer along the text, from the first position'} (${sw(t.ink2, 's')})</span>`;
+  key += `<span><b class="star">★</b> pinned · <i class="ringo"></i> its ${LM_K} nearest by true angle</span><span>${sw(t.ink2, 'c open')} off target</span>`;
   el.querySelector('.lmlegend').innerHTML = key;
 }
-function lmReadPoint(el, man, p) {
-  const V = el.__V, R = lmRoster(V.roster); if (!R) return;
-  el.querySelector('.lmread').innerHTML = lmPname(man, R, p) + (R.off[p] ? ' · off target (left out of every number)' : '');
-}
-function lmSelBox(el, man, R, Ly, U, V) {
-  const box = el.querySelector('.lmsel');
-  if (V.sel == null) { box.innerHTML = `<div class="hint">Click or tap a point to colour every point by its angle to it and list its ${LM_K} nearest points in each model drawn.</div>`; return; }
-  const head = `<div class="sh"><b>${lmPname(man, R, V.sel)}</b>${R.off[V.sel] ? ' · off target' : ''}<button type="button" class="clr">Clear</button></div>`;
-  if (!U) { box.innerHTML = head + '<div class="hint">Loading the angles…</div>'; }
-  else {
-    const drawn = R.J.sheets.map((_, a) => a).filter(a => V.drawn[a]), t = TH();
-    box.innerHTML = head + '<div class="lists">' + drawn.map(b => `<table><caption><i class="sym ${lmSymCls(man, b)}" style="--c:${lmCol(man, t, b)}"></i> ${lmEsc(lmName(man, b))}</caption>
-<thead><tr><th>#</th><th>layer</th><th>position</th><th class="n">angle (rad)</th></tr></thead><tbody>` + lmNearest(R, Ly, U[b], V.sel, b, V.cor).map(([a, j], r) => {
-      const tt = R.pos[R.vi[j]], pc = R.J.pieces && R.J.pieces[tt] != null ? ` “${lmPiece(R.J.pieces[tt])}”` : '';
-      return `<tr class="pick" data-p="${j}" tabindex="0" role="button"><td>${r + 1}</td><td>${R.li[j]}</td><td>${tt + 1}${pc}</td><td class="n">${a.toFixed(3)}</td></tr>`;
-    }).join('') + '</tbody></table>').join('') + '</div>' +
-      `<div class="note">Angles ${V.cor ? 'after subtracting the chance level' : 'as measured'}, ${LM_GNAME[V.geom]}; among the positions drawn in the map; off-target points left out.</div>`;
-  }
-  box.querySelector('.clr').onclick = () => { V.sel = null; lmRender(el, man); };
-  box.querySelectorAll('tr.pick').forEach(tr => { const go = () => { V.sel = Number(tr.dataset.p); lmRender(el, man); };
+function lmSelBox(el, man, R, Ly, V) {
+  const box = el.querySelector('.lmsel'), F = lmFocus(R, V), U = lmU(R, V.geom, R.si[F]), cap = lmFromCap(R, V), t = TH();
+  const who = F === V.sel ? '<b class="star">★</b>' : 'the reading under the pointer';
+  box.innerHTML = `<div class="lmh">The ${LM_K} readings nearest to ${who} <span class="hint">· any model, off target left out</span></div>` +
+    `<table><thead><tr><th></th><th>reading</th><th class="n">angle (rad)</th></tr></thead><tbody>` + lmNearAll(R, Ly, U, F, V.cor, LM_K).map(([a, j]) =>
+      `<tr class="pick" data-p="${j}" tabindex="0" role="button"><td><i class="swc" style="background:${lmShade(a, cap)}"></i></td>` +
+      `<td><i class="sym ${lmSymCls(man, R.si[j])}" style="--c:${lmCol(man, t, R.si[j])}"></i> ${lmPname(man, R, j)}</td><td class="n">${a.toFixed(3)}</td></tr>`).join('') + '</tbody></table>';
+  box.querySelectorAll('tr.pick').forEach(tr => { const go = () => lmPin(el, man, Number(tr.dataset.p));
     tr.onclick = go; tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
 }
 
-/* ----------------------------------------------------------------------- two sheets in detail: nearest-layer maps and step grids */
+/* ----------------------------------------------------------------------- two sheets in detail: nearest-layer maps */
 
-function lmPair(el, man, R, V, force) {
-  const nm = lmPairName(R, V.A, V.B), P = lmHave(nm), near = el.querySelector('.lmnear'), heat = el.querySelector('.lmheat');
+function lmPairDraw(el, man, force) {
+  const V = el.__V, R = lmRoster(V.roster), det = el.querySelector('.lmpair');
+  if (!R || !det.open) return;
+  const nm = lmPairName(R, V.A, V.B), P = lmHave(nm), near = el.querySelector('.lmnear');
   if (!P) {
-    near.innerHTML = '<div class="hint">Loading the pair…</div>'; heat.innerHTML = ''; near.dataset.sig = '';
-    lmGet(man, nm).then(() => { const W = el.__V; if (lmPairName(R, W.A, W.B) === nm) lmRender(el, man, true); }).catch(e => { console.error(e); near.innerHTML = `<div class="hint">Could not load this pair: ${lmEsc(e.message)}</div>`; });
+    near.innerHTML = '<div class="hint">Loading the pair…</div>'; near.dataset.sig = '';
+    lmGet(man, nm).then(() => { const W = el.__V, R_ = lmRoster(W.roster); if (R_ && lmPairName(R_, W.A, W.B) === nm) lmPairDraw(el, man, true); })
+      .catch(e => { console.error(e); near.innerHTML = `<div class="hint">Could not load this pair: ${lmEsc(e.message)}</div>`; });
     return;
   }
   const sig = [R.key, V.geom, V.cor, V.A, V.B, TH().dark, window.innerWidth < 760].join('|');
   if (!force && near.dataset.sig === sig) return;
   near.dataset.sig = sig;
   lmNearMaps(el, man, R, P, V);
-  lmHeat(el, man, R, P, V);
 }
 function lmNearShare(R, P, V, a, b) {   // (S, S) share of positions at which the nearest b-layer (same position) is l', per a-layer
   const G = P.geoms[V.geom][lmVer(V)], s = G[`${a}>${b}`], {S, T} = R;
@@ -529,83 +706,6 @@ function lmNearMaps(el, man, R, P, V) {
     {type: 'scatter', mode: 'lines', x: [0, S - 1], y: [0, S - 1], line: {color: t.muted, dash: 'dot', width: 1}, hoverinfo: 'skip'}],
     L({height: 300, margin: {l: 48, r: 8, t: 6, b: 42}, xaxis: AX({title: {text: `${lmName(man, b)} layer`}, dtick: 4, constrain: 'domain'}),
       yaxis: AX({title: {text: `${lmName(man, a)} layer`}, dtick: 4, scaleanchor: 'x'})}), CONFIG);
-  });
-}
-function lmHQ(V) { return [['lay', V.A, 'depth step'], ['lay', V.B, 'depth step'], ['tok', V.A, 'token step'], ['tok', V.B, 'token step'], ['cross', null, 'between the two']]; }
-function lmHeatVal(R, P, V, q, m, l, t) {   // value at cell (l, t): the step into it, or the angle between the two models there
-  const G = R.J.grids[V.geom][lmVer(V)];
-  if (q === 'lay') return l > 0 ? G.layer_step[m][l - 1][t] : null;
-  if (q === 'tok') return t > 0 ? G.token_step[m][l][t - 1] : null;
-  return P.geoms[V.geom][lmVer(V)].cross[V.A < V.B ? l : l][t];
-}
-function lmHeatPts(R, V, q, m, l, t) {   // viewer points of a cell (only positions drawn in the map)
-  const at = (a, l_, t_) => (R.vOf[t_] >= 0 ? [R.idx(a, l_, R.vOf[t_])] : []);
-  if (q === 'lay') return [...(l > 0 ? at(m, l - 1, t) : []), ...at(m, l, t)];
-  if (q === 'tok') return [...(t > 0 ? at(m, l, t - 1) : []), ...at(m, l, t)];
-  return [...at(V.A, l, t), ...at(V.B, l, t)];
-}
-function lmHeat(el, man, R, P, V) {
-  const box = el.querySelector('.lmheat'), t = TH(), {S, T} = R, sq = seq(), rev = sq.map(([u, c]) => [1 - u, c]).reverse(), HQ = lmHQ(V);
-  const vals = [];
-  for (const [q, m] of HQ) for (let l = 0; l < S; l++) for (let tt = 0; tt < T; tt++) { const v = lmHeatVal(R, P, V, q, m, l, tt); if (v != null && isFinite(v)) vals.push(v); }
-  vals.sort((a, b) => a - b);
-  const hmax = Math.min(LM_ANG, Math.max(0.1, Math.ceil((vals[Math.floor(0.99 * (vals.length - 1))] || LM_ANG) * 20) / 20));
-  const perm = P.geoms[V.geom].raw.cross_perm, ref = !V.cor && perm ? lmMed(perm.flat()) : null;
-  box.innerHTML = `<div class="hhead"><span>Angle between neighbouring readings, radians${V.cor ? ', chance level subtracted' : ''} (darker is closer): 0 ` +
-    `<i class="grad" style="background:linear-gradient(90deg, ${rev.map(([u, c]) => `${c} ${100 * u}%`).join(', ')})"></i> ${hmax < LM_ANG - 0.01 ? '≥ ' + hmax.toFixed(2) : '1.57'}` +
-    (ref != null ? ` · <span class="ref">the angle the chance level alone gives between the two models (median): ${ref.toFixed(2)}</span>` : '') +
-    `</span><span class="muted">In each grid layer 0 is at the bottom, position 1 at the left. Hatched: off target. Outline: the chosen layer or position; red: the cell under the pointer.</span></div>` +
-    '<div class="hrow">' + HQ.map(([q, m, lab], i) =>
-      `<div class="hcell" data-i="${i}"><div class="ht">${m == null ? `<span style="color:${lmCol(man, t, V.A)}">${lmEsc(lmName(man, V.A))}</span> and <span style="color:${lmCol(man, t, V.B)}">${lmEsc(lmName(man, V.B))}</span>` :
-        `<span style="color:${lmCol(man, t, m)}">${lmEsc(lmName(man, m))}</span>`} ${lab}</div>` +
-      `<div class="hc"><canvas class="cv"></canvas><canvas class="mk"></canvas></div><div class="hx"><span>1</span><span>position</span><span>${T}</span></div></div>`).join('') + '</div>';
-  const dpr = window.devicePixelRatio || 1;
-  box.querySelectorAll('.hcell').forEach(cell => {
-    const [q, m] = HQ[Number(cell.dataset.i)], hc = cell.querySelector('.hc'), cv = cell.querySelector('.cv'), mk = cell.querySelector('.mk');
-    const W = Math.max(60, hc.clientWidth), H = Math.max(68, Math.min(136, S * 6));
-    for (const c of [cv, mk]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px'; }
-    hc.style.height = H + 'px';
-    const x = cv.getContext('2d'); x.scale(dpr, dpr);
-    const cw = W / T, ch = H / S, offAt = (a, l, tt) => R.J.off_target[a][l][tt];
-    for (let l = 0; l < S; l++) for (let tt = 0; tt < T; tt++) {
-      const v = lmHeatVal(R, P, V, q, m, l, tt), x0 = tt * cw, y0 = (S - 1 - l) * ch;
-      const off = m == null ? (offAt(V.A, l, tt) || offAt(V.B, l, tt)) : offAt(m, l, tt);
-      x.fillStyle = v == null ? t.surface : lmRamp(sq, 1 - Math.min(v, hmax) / hmax);
-      x.fillRect(x0, y0, Math.ceil(cw), Math.ceil(ch));
-      if (off) { x.strokeStyle = lmMix(t.ink2, t.ink2, 0, 0.45); x.lineWidth = 1; x.beginPath(); x.moveTo(x0, y0 + ch); x.lineTo(x0 + cw, y0); x.stroke(); }
-    }
-    const pick = ev => { const r = mk.getBoundingClientRect(), tt = Math.floor((ev.clientX - r.left) / cw), l = S - 1 - Math.floor((ev.clientY - r.top) / ch);
-      return tt < 0 || tt >= T || l < 0 || l >= S ? null : [l, tt]; };
-    const hover = ev => { const c = pick(ev); if (!c) return; const [l, tt] = c, v = lmHeatVal(R, P, V, q, m, l, tt);
-      V.hov = {pts: lmHeatPts(R, V, q, m, l, tt), cell: [l, tt]};
-      let txt = q === 'cross' ? `${lmEsc(lmName(man, V.A))} against ${lmEsc(lmName(man, V.B))} at layer ${l}, position ${tt + 1}`
-        : `${lmEsc(lmName(man, m))} ${q === 'lay' ? `depth step, layer ${l - 1} to ${l}, at position ${tt + 1}` : `token step, position ${tt} to ${tt + 1}, at layer ${l}`}`;
-      txt += `: ${v == null ? 'n/a' : v.toFixed(3) + ' rad'}`;
-      if (q === 'cross' && !V.cor && perm && perm[l][tt] != null) txt += `; chance level alone gives ${perm[l][tt].toFixed(2)} rad`;
-      if (R.J.pieces) txt += ` · token “${lmPiece(R.J.pieces[tt])}”`;
-      if (R.vOf[tt] < 0) txt += ' · not drawn in the map';
-      el.querySelector('.lmread').innerHTML = txt;
-      const L_ = lmHave(`${V.roster}.${V.geom}.lay.json`); if (L_) lmOverlays(el, man, R, L_, V); lmHeatMarks(el, R, V); };
-    mk.onmousemove = hover; mk.onclick = hover;
-    mk.onmouseleave = () => { V.hov = null; const L_ = lmHave(`${V.roster}.${V.geom}.lay.json`); if (L_) lmOverlays(el, man, R, L_, V); lmHeatMarks(el, R, V); };
-  });
-}
-function lmHeatMarks(el, R, V) {   // the chosen path and the hovered cell on every grid
-  if (!R) return;
-  const t = TH(), {S, T} = R, dpr = window.devicePixelRatio || 1;
-  let hc = V.hov && V.hov.cell;
-  if (V.hov && !hc && V.hov.pts.length === 1) { const p = V.hov.pts[0]; hc = [R.li[p], R.pos[R.vi[p]]]; }
-  el.querySelectorAll('.lmheat .hcell').forEach(cell => {
-    const mk = cell.querySelector('.mk'), x = mk.getContext('2d');
-    const W = mk.width / dpr, H = mk.height / dpr, cw = W / T, ch = H / S;
-    x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
-    x.strokeStyle = t.ink; x.lineWidth = 1.5;
-    if (V.mode === 'row') { x.strokeRect(0.75, (S - 1 - V.l) * ch + 0.75, W - 1.5, ch - 1.5);
-      const u = V.play ? V.u : V.v, tt = R.pos[Math.floor(u)] + (u % 1) * (R.pos[Math.min(R.Tv - 1, Math.floor(u) + 1)] - R.pos[Math.floor(u)]);
-      x.fillStyle = t.ink; x.fillRect(tt * cw + cw / 2 - 1.5, (S - 1 - V.l) * ch - 2, 3, ch + 4); }
-    if (V.mode === 'col' || V.peek != null) { const tt = R.pos[V.mode === 'col' ? V.v : V.peek]; x.strokeRect(tt * cw + 0.75, 0.75, cw - 1.5, H - 1.5);
-      if (V.play) { x.fillStyle = t.ink; x.fillRect(tt * cw - 2, (S - 1 - V.u) * ch + ch / 2 - 1.5, cw + 4, 3); } }
-    if (hc) { x.strokeStyle = t.S[7]; x.lineWidth = 2; x.strokeRect(hc[1] * cw + 1, (S - 1 - hc[0]) * ch + 1, Math.max(3, cw - 2), Math.max(3, ch - 2)); }
   });
 }
 

@@ -271,6 +271,9 @@ def page(B):
                rosters={k: dict(lab=label(k), kind=J['kind'], type=J['type'], T=J['T'], Tv=Tv[k], pos=J['view_pos'],
                                 off=J['checks']['off_target_points']) for k, J in rs.items()},
                all=ROSTERS, pair=[0, sheets.index('qwen-1.7b') if 'qwen-1.7b' in sheets else 1])
+    ex_t = rs.get('tok-prose-a') or (rs[tok[0]] if tok else None)
+    if ex_t and ex_t.get('pieces') and ex_t.get('probe_sample'):   # the drawn example on the one-document card
+        man['ex'] = dict(tok=dict(prefix=ex_t['pieces'][:3], cands=ex_t['probe_sample'][:3]))
     loss = {k: {g: dict(E=J['removed'][g]['E_median'], raw=J['removed'][g]['raw_median'], kept=J['removed'][g]['knn_kept'],
                         changed=J['removed'][g]['near_site_changed_indep']) for g in GEOMS} for k, J in rs.items()}
     crit = {}
@@ -336,7 +339,7 @@ token positions of the same text. Each reading is one point, so each model sweep
 Mamba is read twice, from its residual stream alone and with its recurrent state added. Two readings are compared by how they arrange
 the same {N['lm.N']} probe inputs: the walk asks which inputs are near neighbours (local structure), CKA compares the whole table of
 similarities (global structure). The page asks which recovers what we know must match (the same position in the text, depth in order),
-once the similarity that chance alone produces is subtracted.</p>
+once the similarity that chance alone produces is subtracted. Pick any reading below to see how far every other one lies from it.</p>
 <p class="small measure">{' · '.join(run_bits)}</p>''')
     FOUND = len(pg.parts)   # the summary box is filled in once the numbers below exist
     pg.add('')
@@ -346,16 +349,11 @@ positions) has not landed. This build shows the pilot: {N['lm.nros']} rosters at
 <span class="pending-claim">marked boxes</span> are placeholders for the full run; their numbers come from the pilot and may change.</div>''')
 
     # ------------------------------------------------------------------ the viewer, first
-    pg.add('<h2 id="map">Every reading of every model, in one space</h2>')
-    pg.figure('lm-map', 'The sheets, under the walk or CKA, with or without the chance level', (
-        'A point is one reading: model, layer, position. Each model has one colour and one marker (circles: transformers; square: Mamba\'s '
-        'stream; diamond, darker: Mamba with its state), paler towards the embedding; hollow points are off target (more than 5% of their '
-        'probe inputs are exact duplicates) and are left out of every number. Thin lines join a model\'s readings along depth and along the '
-        'text. The map draws every second position of a long text; the grids below it use all. The picture is a layout of the true angles, and its fidelity '
-        'is printed under it. "Subtract the chance level" switches every angle, list, grid and layout to the corrected similarity; PCA is then '
-        'unavailable, because the corrected table is no longer one of inner products. Click a point to colour the rest by their angle to it '
-        'and list its nearest readings in each model drawn. Below: two models in detail, chosen with the two menus: for each layer, where '
-        'the other model\'s nearest reading sits, and the angle of each step through depth and along the text.'), man)
+    pg.add('<h2 id="map">Pick a reading, see how far every other reading is from it</h2>')
+    pg.figure('lm-map', 'Every reading of every model, shaded by its angle to one reading', (
+        'A cell is one reading: a layer (up) at a position in the document (across), one grid per model. Stronger blue is a smaller '
+        'angle \\(\\theta\\) to the reading under the pointer; click to pin it (★). A blue row means the layer matters more than the '
+        'position, a blue column the reverse. Below, the same angles drawn as a map, and placed on one axis.'), man)
     pg.parts[-1] = pg.parts[-1].replace('<figure class="fig"', '<figure class="fig wide lmfig"', 1)
 
     # ------------------------------------------------------------------ what one point is
